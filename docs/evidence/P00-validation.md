@@ -4,10 +4,21 @@
 **Phase:** P00 — Foundation
 **Repository:** https://github.com/Shrijitvivek/strategic-sourcing-supplier-management
 **Branch:** `main`
-**Tested commit:** `64fcc0c362d7fba39d5ad96b1c5b1813b19a2374`
-**Commit message:** `P00: Add sourcing platform foundation`
 
-## 1. Environment
+## 1. Revision identification
+
+| Revision | Commit | Purpose |
+|---|---|---|
+| Tested application revision | `64fcc0c362d7fba39d5ad96b1c5b1813b19a2374` | `P00: Add sourcing platform foundation` |
+| Previously committed evidence revision | `e6cf5eae38ff564c4733653677cab522ae211a82` | `P00: Add validation evidence and source snapshot` |
+
+The application build, publish, smoke, browser and Docker checks documented below apply to the tested application revision `64fcc0c362d7fba39d5ad96b1c5b1813b19a2374`.
+
+The subsequent evidence revision added documentation and evidence files. A comparison of `src/` between the tested application revision and the previously committed evidence revision showed no application source changes.
+
+The evidence correction is documentation-only. Its final commit is identifiable from the Git history accompanying this submission.
+
+## 2. Environment
 
 | Component | Verified version |
 |---|---|
@@ -18,16 +29,17 @@
 | Docker CLI | 29.1.3 |
 | Docker Engine | 29.1.3 |
 | Node.js | 22.20.0 |
+| Repomix | 1.19.0 |
 
-## 2. Source and archive
+## 3. Source and archive
 
 - Git branch: `main`
-- Tested commit: `64fcc0c362d7fba39d5ad96b1c5b1813b19a2374`
 - Remote: `origin`
 - Remote URL: `https://github.com/Shrijitvivek/strategic-sourcing-supplier-management.git`
+- Tested application commit: `64fcc0c362d7fba39d5ad96b1c5b1813b19a2374`
 - Initial source archive SHA-256: `6442ebb26831ff4784d8a71054ecf734f3707c80c90e939ff082554d4d46dc2f`
 
-## 3. Build and publish validation
+## 4. Build and publish validation
 
 | Check | Command | Result |
 |---|---|---|
@@ -36,7 +48,7 @@
 | Publish | `dotnet publish src/Sourcing.Web/Sourcing.Web.csproj --configuration Release --no-restore --output ./artifacts/publish` | PASS |
 | JavaScript syntax | `node --check src/Sourcing.Web/wwwroot/platform.js` | PASS |
 
-## 4. Application smoke validation
+## 5. Application HTTP smoke validation
 
 The published application was launched using:
 
@@ -45,116 +57,87 @@ cd artifacts/publish
 dotnet Sourcing.Web.dll --urls http://localhost:5080
 ```
 
-Smoke test:
+The following HTTP checks were performed:
 
-```bash
-python3 scripts/smoke.py http://127.0.0.1:5080
-```
-
-**Result:** PASS
-
-```text
-PASS: liveness, platform metadata, UI and assets, sourcing-event route returns 404
-```
-
-Verified responses:
-
-| Endpoint | Expected/observed result |
-|---|---|
-| `GET /health/live` | `200 OK`, healthy response |
-| `GET /api/v1/platform` | `200 OK`, correct P00 platform metadata |
-| `GET /` | `200 OK`, page HTML served |
-| `GET /platform.css` | `200 OK`, CSS served |
-| `GET /platform.js` | `200 OK`, JavaScript served |
-| `GET /api/v1/sourcing-events` | `404 Not Found` |
-
-Platform metadata returned:
-
-```json
-{
-  "product": "Strategic Sourcing & Supplier Management",
-  "phase": "P00",
-  "profile": "foundation",
-  "version": "0.1.0"
-}
-```
-
-## 5. Browser status and recovery validation
-
-The application was opened in Chrome.
-
-Observed checks:
-
-- Normal state displayed `Foundation online`.
-- Liveness and platform metadata requests returned HTTP 200.
-- Chrome DevTools request blocking was used to block `/health/live`.
-- The page displayed `Status unavailable` while the liveness request was blocked.
-- Platform metadata remained available.
-- After unblocking the request and refreshing, the normal status returned.
-
-**Result:** PASS — normal, failure, and recovery behaviour observed.
-
-**Evidence limitation:** Browser screenshots have not yet been saved into this repository. Add the relevant screenshots before final phase review.
-
-## 6. Docker validation
-
-Docker image build:
-
-```bash
-docker build -t strategic-sourcing:p00 .
-```
-
-**Result:** PASS
-
-- Image tag: `strategic-sourcing:p00`
-- Image ID: `44b61ae3e44a`
-
-Container launch:
-
-```bash
-docker run -d \
-  --name strategic-sourcing-p00 \
-  -p 127.0.0.1:5080:8080 \
-  strategic-sourcing:p00
-```
-
-Container smoke test:
-
-```bash
-python3 scripts/smoke.py http://127.0.0.1:5080
-```
-
-**Result:** PASS
-
-```text
-PASS: liveness, platform metadata, UI and assets, sourcing-event route returns 404
-```
-
-Container logs showed the application listening on port 8080 and successful health, metadata, page, CSS, and JavaScript requests. The sourcing-events route returned 404 as expected.
-
-A Docker legacy-builder deprecation warning was reported during the image build; the build itself succeeded.
-
-## 7. Validation summary
-
-| Validation area | Status | Notes |
+| Endpoint / Check | Expected result | Observed result |
 |---|---|---|
-| .NET restore/build/publish | PASS | Release build completed |
-| Application smoke test | PASS | Required endpoints and assets checked |
-| Browser normal state | PASS | Normal status displayed |
-| Browser failure/recovery | PASS | Failure and recovery observed |
-| Docker image build | PASS | Image created |
-| Docker container smoke test | PASS | Smoke script passed |
-| Browser evidence files | NOT YET SAVED | Screenshots still need to be committed |
-| Fresh Repomix snapshot | NOT RUN | To be generated after this evidence record is added |
+| `/health/live` | HTTP 200, Healthy | PASS |
+| `/api/v1/platform` | Platform metadata returned | PASS |
+| `/` | Foundation page returned with `id="refresh"` | PASS |
+| `/platform.css` | CSS asset returned | PASS |
+| `/platform.js` | JavaScript asset returned | PASS |
+| `/api/v1/sourcing-events` | HTTP 404 — route not implemented in P00 | PASS |
 
-## 8. Outstanding evidence and review
+**HTTP smoke test: PASS**
 
-Before requesting formal P00 review:
+## 6. Browser Validation
 
-1. Save the browser normal-state and failure/recovery screenshots under `docs/evidence/`.
-2. Generate a fresh Repomix snapshot from the final tested source.
-3. Verify the Git working tree, commit the evidence files, and push them to `origin/main`.
-4. Update this record with the final evidence filenames and snapshot details.
-5. Submit the complete evidence for designated reviewer acceptance.
+**Status: PASS**
 
-**Current assessment:** Validation checks passed, but P00 is **not yet formally closed**. Browser screenshots, the fresh source snapshot, and reviewer acceptance remain outstanding.
+Verified the published application in Chrome.
+
+- Normal state: Foundation page loaded successfully and displayed Phase P00 and Version 0.1.0.
+- Failure state: Blocked `/health/live` through Chrome DevTools Network Request Blocking. The health endpoint became unavailable while platform metadata remained accessible.
+- Recovery: Removed the request-blocking rule and refreshed the page. The health endpoint recovered successfully.
+
+Screenshots:
+- `docs/evidence/P00-browser-normal.png`
+- `docs/evidence/P00-browser-failure.png`
+
+## 7. Docker Validation
+
+**Status: PASS**
+
+- Docker image built successfully using `docker build -t strategic-sourcing:p00 .`.
+- Container started successfully with port mapping to `localhost:5080`.
+- Application was accessible through the browser.
+- Docker container smoke test completed successfully.
+
+Docker image ID: `44b61ae3e44a`
+
+## 8. Validation Summary
+
+| Validation | Result |
+|---|---|
+| .NET restore | PASS |
+| Release build | PASS |
+| Release publish | PASS |
+| HTTP smoke test | PASS |
+| Browser normal state | PASS |
+| Browser failure and recovery | PASS |
+| Docker image build | PASS |
+| Docker container smoke test | PASS |
+| JavaScript syntax check | PASS |
+| Repomix snapshot generation | PASS |
+
+No application code changes were made after the successful validation run. The remaining changes are documentation and evidence reconciliation only.
+
+## 9. Evidence and Outstanding Items
+
+**Application revision tested:**
+
+`64fcc0c362d7fba39d5ad96b1c5b1813b19a2374`
+
+**Previous evidence commit:**
+
+`e6cf5eae38ff564c4733653677cab522ae211a82`
+
+**Repomix snapshot:**
+
+- File: `docs/evidence/P00-repomix-output.md`
+- SHA-256: `1492bb6382ef4f0ac8b91c25334f44a017cb0e3cced874f59a6908d07578c022`
+- Tool: Repomix v1.19.0
+- Generated: 2026-11-30 16:20:53 +05:30
+- Included source: 12 files, 3,198 tokens, 12,372 characters.
+- Excluded: The Repomix output itself and `docs/evidence/P00-validation.md`.
+- Binary screenshots are retained separately in `docs/evidence/`.
+
+The browser screenshots document the normal and failure states. Recovery was verified by removing the blocking rule and refreshing the application.
+
+**Outstanding items:**
+- Commit and push the corrected evidence documentation and regenerated Repomix snapshot.
+- Submit the exact final evidence commit for reviewer acceptance.
+
+**Disposition: PENDING REVIEWER ACCEPTANCE**
+
+P00 implementation and validation are complete. No new functionality or scope changes are required. P01 remains pending formal P00 acceptance.
