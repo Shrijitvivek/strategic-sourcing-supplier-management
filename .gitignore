@@ -1,0 +1,10 @@
+bin/
+obj/
+artifacts/
+.vs/
+.env
+
+# Generated build and publish files
+artifacts/
+**/bin/
+**/obj/
