@@ -1,14 +1,17 @@
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
-WORKDIR /source
-COPY global.json ./
-COPY src/Sourcing.Web/Sourcing.Web.csproj src/Sourcing.Web/
-RUN dotnet restore src/Sourcing.Web/Sourcing.Web.csproj
-COPY src/Sourcing.Web/ src/Sourcing.Web/
-RUN dotnet publish src/Sourcing.Web/Sourcing.Web.csproj -c Release -o /out --no-restore
+FROM python:3.12-slim
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
-COPY --from=build /out ./
-USER app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY src/Sourcing.Web/ .
+
+RUN useradd --create-home appuser \
+    && chown -R appuser:appuser /app
+
+USER appuser
+
 EXPOSE 8080
-ENTRYPOINT ["dotnet", "Sourcing.Web.dll"]
+
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080"]

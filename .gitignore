@@ -3,8 +3,13 @@ obj/
 artifacts/
 .vs/
 .env
+my_venv/
 
 # Generated build and publish files
 artifacts/
 **/bin/
 **/obj/
+
+# Python
+__pycache__/
+*.py[cod]
