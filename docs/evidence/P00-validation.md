@@ -219,7 +219,7 @@ Python syntax validation:
 
 The original accepted P00 commits remain unchanged. The Python/FastAPI migration is a subsequent source revision and must be reviewed as such.
 
-The migration validation above records the checks actually performed. A new Git commit and updated source snapshot are still required before submitting this revision for review.
+The migration validation and updated source snapshot are committed and pushed in Git commit `78b51fb`. The Python/FastAPI migration is ready for reviewer acknowledgement.
 
 ### Python Source Snapshot
 
