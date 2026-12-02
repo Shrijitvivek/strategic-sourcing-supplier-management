@@ -4,7 +4,11 @@ from fastapi import FastAPI
 from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.reference_api import router as reference_router
+
 app = FastAPI(title="Strategic Sourcing & Supplier Management")
+
+app.include_router(reference_router)
 
 WWWROOT = Path(__file__).parent / "wwwroot"
 

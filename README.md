@@ -1,35 +1,111 @@
-# Strategic Sourcing & Supplier Management · P00
+# Strategic Sourcing & Supplier Management
 
-Version 0.1.0 · Engineering foundation for review
+**Project 04 · P01 preparation**
+Version 0.1.0 · Python/FastAPI implementation baseline
 
-The ASP.NET Core 10 host serves a system status page, process liveness at `GET /health/live` and platform metadata at `GET /api/v1/platform`. Business APIs start in later phases.
+## Active Technology Stack
 
-## Run and verify
+The active application runtime is Python 3.12 with FastAPI and Uvicorn.
 
-Use .NET SDK 10.0.404 or a compatible newer .NET 10 feature band. From the extracted root:
+- Backend: Python 3.12 + FastAPI
+- Application server: Uvicorn
+- Database direction: PostgreSQL + SQLAlchemy 2.x
+- Database migrations: Alembic
+- Automated testing: pytest + HTTPX
+- Deployment: Docker
+- Frontend: Existing HTML, CSS and JavaScript implementation
+
+The database and testing components are approved architectural choices but are not yet implemented in the P00 foundation.
+
+## Run locally
+
+Create and activate a virtual environment:
 
 ```sh
-dotnet build Sourcing.slnx -c Release
-dotnet run --project src/Sourcing.Web -c Release -- --urls http://127.0.0.1:5080
+python3 -m venv my_venv
+source my_venv/bin/activate
 ```
 
-Open http://127.0.0.1:5080 and run `python3 scripts/smoke.py` in a second terminal from the source root. Smoke checks the foundation status, product identity, page assets and expected absent sourcing-event route.
+Install dependencies:
 
-For a publish rehearsal, run `dotnet publish src/Sourcing.Web -c Release --no-build -o artifacts/publish`. From the publish folder run `dotnet Sourcing.Web.dll --urls http://127.0.0.1:5080` and repeat smoke. If a container engine is available, run `docker build -t strategic-sourcing:p00 .` and `docker run --rm -p 127.0.0.1:5080:8080 strategic-sourcing:p00` from the source root and repeat smoke.
+```sh
+pip install -r requirements.txt
+```
 
-## Product handoff
+Start the application from the repository root:
 
-Proposed profiles are a multi-site manufacturer sourcing materials and a facilities services operator sourcing contracted services. The planned lifecycle spans demand intake, supplier qualification, RFx, restricted bid receipt and opening, evaluation, awards, contracts, purchasing handoff and performance. The baseline contains only host behavior and uses no customer records, database, credentials or integrations. Sets 01–05 supply design and acceptance for later work.
+```sh
+uvicorn main:app --app-dir src/Sourcing.Web --host 127.0.0.1 --port 5080
+```
 
-This baseline reuses the established Field Service host pattern. Review this exact archive and source revision before implementation. Generate verified source evidence for P01 once the foundation is accepted.
+Open http://127.0.0.1:5080.
 
-## Verification record
+## Foundation endpoints
 
-| Check | Result |
+| Endpoint | Purpose |
 |---|---|
-| SDK 10.0.404, Release build | Passed with zero warnings and errors |
-| Publish and boot from published output | Passed |
-| HTTP smoke against published host | Passed |
-| JavaScript syntax | Passed |
-| Browser visual/accessibility check | Pending. Chromium could not start in the execution environment. |
-| Container image and runtime | Pending. A container engine was unavailable. |
+| `GET /health/live` | Application liveness |
+| `GET /api/v1/platform` | Platform metadata |
+| `/` | Existing static frontend |
+
+Business APIs and database-backed procurement operations are introduced in their respective approved phases.
+
+## Docker
+
+Build the image:
+
+```sh
+docker build -t sourcing-p00:python .
+```
+
+Run the container:
+
+```sh
+docker run --rm -p 127.0.0.1:5080:8080 sourcing-p00:python
+```
+
+The application listens on port 8080 inside the container and is exposed on port 5080 on the host.
+
+## Project architecture and phase boundaries
+
+The project supports two procurement profiles:
+
+- Multi-site manufacturer sourcing materials.
+- Facilities services operator sourcing contracted services.
+
+The planned lifecycle covers demand intake, supplier qualification, RFx, restricted bid receipt and opening, evaluation, awards, contracts, purchasing handoff and performance.
+
+P00 establishes the application foundation. P01 establishes scoped procurement records, organization structure, reference data, access controls and audit foundations.
+
+Implementation must preserve the approved business requirements, phase sequence, validation procedures and engineering guardrails.
+
+## Architecture decisions
+
+The Python/FastAPI architecture has been approved for the Project 04 reference implementation.
+
+The original accepted .NET baseline remains preserved in Git history.
+
+SS-OQ-01 identity and authorization policies have been approved for P01. Implementation must follow the approved organization, buying-unit, site, role, supplier identity and protected-document access decisions.
+
+Technology-specific implementation guidance must remain aligned with the approved architecture. Any deviation affecting business behavior requires review before implementation.
+
+## Verification and evidence
+
+Each phase must retain:
+
+- Exact tested Git commit.
+- Relevant test commands and actual results.
+- Database migration and readback evidence where applicable.
+- Access-control and audit validation.
+- Corrected defects and retest results.
+- Fresh sanitized Repomix source snapshot with tool version and SHA-256.
+
+P01/V01 must demonstrate organization and site isolation, authorization enforcement, protected artifact access, migration verification and historical audit preservation.
+
+## Historical implementation
+
+The original P00 implementation used ASP.NET Core 10 and remains preserved in Git history as the accepted .NET baseline.
+
+The subsequent Python/FastAPI migration and its supporting evidence are also retained in Git history.
+
+The active runtime is Python/FastAPI, subject to the approved phase architecture and engineering decisions.
