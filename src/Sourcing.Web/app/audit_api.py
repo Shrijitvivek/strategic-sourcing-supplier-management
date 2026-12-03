@@ -1,0 +1,140 @@
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .database import get_db
+from .models import Organization, AuditLog, RecordVersion
+
+router = APIRouter(prefix="/api/v1", tags=["Audit and Version History"])
+
+
+class RecordChange(BaseModel):
+    entity_type: str = Field(min_length=1, max_length=100)
+    entity_id: UUID
+    version: int = Field(ge=1)
+    actor_id: str = Field(min_length=1, max_length=200)
+    actor_role: str = Field(min_length=1, max_length=50)
+    scope_type: str = Field(min_length=1, max_length=50)
+    scope_id: UUID | None = None
+    action: str = Field(min_length=1, max_length=100)
+    reason: str = Field(min_length=1)
+    snapshot: dict
+    details: dict = Field(default_factory=dict)
+
+
+# Saves the historical snapshot and audit event in the same transaction.
+@router.post("/organizations/{organization_id}/record-changes")
+def record_change(
+    organization_id: UUID,
+    payload: RecordChange,
+    db: Session = Depends(get_db),
+):
+    organization = db.scalar(select(Organization).where(
+        Organization.id == organization_id,
+        Organization.is_active.is_(True),
+    ))
+    if not organization:
+        raise HTTPException(404, "Active organization not found")
+
+    previous = db.scalar(select(RecordVersion).where(
+        RecordVersion.entity_type == payload.entity_type,
+        RecordVersion.entity_id == payload.entity_id,
+        RecordVersion.version == payload.version,
+    ))
+    if previous:
+        raise HTTPException(409, "This record version already exists")
+
+    version = RecordVersion(
+        entity_type=payload.entity_type,
+        entity_id=payload.entity_id,
+        version=payload.version,
+        snapshot=payload.snapshot,
+        changed_by=payload.actor_id,
+        reason=payload.reason,
+    )
+    audit = AuditLog(
+        actor_id=payload.actor_id,
+        actor_role=payload.actor_role,
+        organization_id=organization_id,
+        scope_type=payload.scope_type,
+        scope_id=payload.scope_id,
+        action=payload.action,
+        entity_type=payload.entity_type,
+        entity_id=payload.entity_id,
+        entity_version=payload.version,
+        reason=payload.reason,
+        details=payload.details,
+    )
+
+    # Both records commit together so an audit event cannot lack its snapshot.
+    db.add_all([version, audit])
+    db.commit()
+    return {
+        "version_id": str(version.id),
+        "audit_id": str(audit.id),
+        "entity_type": payload.entity_type,
+        "entity_id": str(payload.entity_id),
+        "version": payload.version,
+        "status": "recorded",
+    }
+
+
+# Returns preserved snapshots for one entity in version order.
+@router.get("/organizations/{organization_id}/entities/{entity_type}/{entity_id}/history")
+def get_history(
+    organization_id: UUID,
+    entity_type: str,
+    entity_id: UUID,
+    db: Session = Depends(get_db),
+):
+    records = db.scalars(
+        select(RecordVersion)
+        .join(AuditLog, (AuditLog.entity_type == RecordVersion.entity_type)
+              & (AuditLog.entity_id == RecordVersion.entity_id)
+              & (AuditLog.entity_version == RecordVersion.version))
+        .where(
+            AuditLog.organization_id == organization_id,
+            RecordVersion.entity_type == entity_type,
+            RecordVersion.entity_id == entity_id,
+        )
+        .order_by(RecordVersion.version)
+    ).all()
+
+    return [
+        {
+            "version": x.version,
+            "snapshot": x.snapshot,
+            "changed_by": x.changed_by,
+            "reason": x.reason,
+            "created_at": x.created_at.isoformat(),
+        }
+        for x in records
+    ]
+
+
+# Returns audit events belonging only to the requested organization.
+@router.get("/organizations/{organization_id}/audit-logs")
+def get_audit_logs(organization_id: UUID, db: Session = Depends(get_db)):
+    records = db.scalars(
+        select(AuditLog)
+        .where(AuditLog.organization_id == organization_id)
+        .order_by(AuditLog.occurred_at.desc())
+    ).all()
+
+    return [
+        {
+            "actor_id": x.actor_id,
+            "actor_role": x.actor_role,
+            "action": x.action,
+            "entity_type": x.entity_type,
+            "entity_id": str(x.entity_id),
+            "entity_version": x.entity_version,
+            "reason": x.reason,
+            "details": x.details,
+            "occurred_at": x.occurred_at.isoformat(),
+        }
+        for x in records
+    ]
