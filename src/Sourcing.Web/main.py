@@ -18,6 +18,8 @@ app.include_router(item_router)
 
 from app.organization_api import router as organization_router
 app.include_router(organization_router)
+from app.access_api import router as access_router
+app.include_router(access_router)
 
 WWWROOT = Path(__file__).parent / "wwwroot"
 
