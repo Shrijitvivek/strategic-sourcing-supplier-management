@@ -37,3 +37,14 @@
 
 ## Overall status
 Core P01 master-data APIs and basic organization isolation are implemented and manually validated. Full P01/V01 acceptance is not yet achieved because protected-document security, production authorization, and automated test coverage remain outstanding.
+
+## Role permissions and automated tests
+- Added a centralized permission matrix for six approved roles.
+- Added automated permission tests: 5 passed.
+- Added membership soft-revocation endpoint; revocation is not yet protected by authenticated administrator authorization.
+- Result: permission-helper tests PASS; production authorization remains an acceptance gap.
+
+## Audit log retrieval
+- Organization audit-log endpoint returned two entries.
+- Confirmed CREATE and UPDATE events for the supplier record.
+- Record-change history retrieval endpoint returned 404 and remains an acceptance gap.

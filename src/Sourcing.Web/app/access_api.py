@@ -11,7 +11,7 @@ from .models import Membership, Organization, BuyingUnit, Site
 
 router = APIRouter(prefix="/api/v1", tags=["Access Control"])
 
-ALLOWED_ROLES = {"admin", "buyer", "approver", "viewer"}
+ALLOWED_ROLES = {"organization_administrator", "procurement_manager", "procurement_officer", "master_data_steward", "auditor", "read_only_user"}
 
 
 class MembershipCreate(BaseModel):
@@ -133,3 +133,23 @@ def check_access(
             return {"allowed": True}
 
     return {"allowed": False}
+
+
+# Revokes a membership without deleting its historical record.
+@router.delete("/organizations/{organization_id}/memberships/{membership_id}")
+def revoke_membership(
+    organization_id: UUID,
+    membership_id: UUID,
+    db: Session = Depends(get_db),
+):
+    membership = db.scalar(select(Membership).where(
+        Membership.id == membership_id,
+        Membership.organization_id == organization_id,
+        Membership.is_active.is_(True),
+    ))
+    if not membership:
+        raise HTTPException(404, "Active membership not found")
+
+    membership.is_active = False
+    db.commit()
+    return {"status": "revoked", "membership_id": str(membership.id)}
