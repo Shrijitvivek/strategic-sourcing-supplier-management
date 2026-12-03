@@ -42,3 +42,24 @@ ROLE_PERMISSIONS = {
 def has_permission(role: str, permission: str) -> bool:
     """Return whether a recognized role grants the requested action."""
     return permission in ROLE_PERMISSIONS.get(role.lower(), set())
+
+
+# Checks role permission and exact organization/BU/site membership scope.
+def has_scoped_permission(membership, permission, organization_id,
+                          buying_unit_id=None, site_id=None):
+    if not membership or not getattr(membership, "is_active", False):
+        return False
+    if str(membership.organization_id) != str(organization_id):
+        return False
+    if not has_permission(membership.role, permission):
+        return False
+
+    unit = membership.buying_unit_id
+    site = membership.site_id
+
+    if unit is None and site is None:
+        return True
+    if site is not None:
+        return (site_id is not None and str(site) == str(site_id)
+                and (buying_unit_id is None or str(unit) == str(buying_unit_id)))
+    return buying_unit_id is not None and str(unit) == str(buying_unit_id)

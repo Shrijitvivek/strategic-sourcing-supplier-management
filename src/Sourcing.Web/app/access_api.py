@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from .database import get_db
 from .models import Membership, Organization, BuyingUnit, Site
+from .permissions import has_scoped_permission
 
 router = APIRouter(prefix="/api/v1", tags=["Access Control"])
 
@@ -108,31 +109,48 @@ def list_memberships(organization_id: UUID, db: Session = Depends(get_db)):
 def check_access(
     organization_id: UUID,
     user_id: str,
-    role: str,
+    permission: str,
     buying_unit_id: UUID | None = None,
     site_id: UUID | None = None,
     db: Session = Depends(get_db),
 ):
-    query = select(Membership).where(
+    # Validate requested scopes against active records in this organization.
+    if buying_unit_id is not None:
+        unit = db.scalar(select(BuyingUnit).where(
+            BuyingUnit.id == buying_unit_id,
+            BuyingUnit.organization_id == organization_id,
+            BuyingUnit.is_active.is_(True),
+        ))
+        if not unit:
+            return {"allowed": False}
+
+    if site_id is not None:
+        site = db.scalar(select(Site).where(
+            Site.id == site_id,
+            Site.organization_id == organization_id,
+            Site.is_active.is_(True),
+        ))
+        if not site:
+            return {"allowed": False}
+        if buying_unit_id is not None and site.buying_unit_id != buying_unit_id:
+            return {"allowed": False}
+        buying_unit_id = site.buying_unit_id
+
+    # Grant only permissions present in the stored role and matching scope.
+    memberships = db.scalars(select(Membership).where(
         Membership.user_id == user_id,
         Membership.organization_id == organization_id,
-        Membership.role == role.lower(),
         Membership.is_active.is_(True),
+    )).all()
+
+    allowed = any(
+        has_scoped_permission(
+            member, permission, organization_id,
+            buying_unit_id, site_id
+        )
+        for member in memberships
     )
-    memberships = db.scalars(query).all()
-
-    for member in memberships:
-        # Organization-wide membership grants access to all subordinate scopes.
-        if member.buying_unit_id is None and member.site_id is None:
-            return {"allowed": True}
-        # Buying-unit membership grants access to that unit and its sites.
-        if member.buying_unit_id == buying_unit_id and member.site_id is None:
-            return {"allowed": True}
-        # Site membership grants access only to that exact site.
-        if site_id is not None and member.site_id == site_id:
-            return {"allowed": True}
-
-    return {"allowed": False}
+    return {"allowed": allowed}
 
 
 # Revokes a membership without deleting its historical record.
