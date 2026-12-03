@@ -11,6 +11,8 @@ app = FastAPI(title="Strategic Sourcing & Supplier Management")
 app.include_router(reference_router)
 from app.supplier_api import router as supplier_router
 app.include_router(supplier_router)
+from app.category_api import router as category_router
+app.include_router(category_router)
 
 WWWROOT = Path(__file__).parent / "wwwroot"
 
