@@ -13,6 +13,8 @@ from app.supplier_api import router as supplier_router
 app.include_router(supplier_router)
 from app.category_api import router as category_router
 app.include_router(category_router)
+from app.item_api import router as item_router
+app.include_router(item_router)
 
 WWWROOT = Path(__file__).parent / "wwwroot"
 
