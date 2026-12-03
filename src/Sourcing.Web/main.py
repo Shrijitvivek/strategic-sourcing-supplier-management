@@ -41,4 +41,7 @@ def get_platform():
     }
 
 
+from app.documents_api import router as documents_router
+app.include_router(documents_router)
+
 app.mount("/", StaticFiles(directory=WWWROOT, html=True), name="static")
