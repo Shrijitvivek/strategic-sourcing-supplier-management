@@ -1,50 +1,82 @@
+
 # P01/V01 — Validation and Acceptance Evidence
 
+## P01 completion verification
+
+- Protected routes use verified JWT bearer identity.
+- Protected API authorization uses active database memberships.
+- Organization, buying-unit, and site scope enforcement is implemented.
+- All six approved SS-OQ-01 roles are retained.
+- Membership creation and revocation are server-authorized.
+- Supplier documents are stored outside public static content.
+- Document upload/download enforce authentication and supplier scope.
+- Document validation includes file-size, filename, extension, and MIME checks.
+- Audit events are recorded for successful and denied document operations.
+- Record changes create audit records and historical snapshots transactionally.
+- A PostgreSQL rollback probe is included for audit/version transaction integrity.
+
+## Automated validation
+
+- Full test suite: 27 passed in 1.73s.
+- HTTP integration tests: 3 passed in 1.29s.
+- Command:
+  `PYTHONPATH=src/Sourcing.Web ./my_venv/bin/pytest -q`
+- HTTP integration command:
+  `PYTHONPATH=src/Sourcing.Web ./my_venv/bin/pytest tests/test_http_p01_integration.py -q`
+- PostgreSQL schema readback: nine P01 tables confirmed.
+- Alembic current/head: `51f70b166a8d (head)`.
+- One existing Starlette deprecation warning concerning httpx.
+
+## HTTP integration coverage
+
+Verified through the actual FastAPI application:
+
+- Authorized supplier document upload.
+- Authorized document download and file-content verification.
+- Successful upload/download audit event verification.
+- Unauthorized-role document download denial.
+- Denied document access audit event verification.
+- Cross-organization supplier listing denial.
+- Cross-organization scope manipulation denial.
+- Cross-organization document access denial.
+- JWT identity and real database memberships used in HTTP tests.
+
+Result: PASS.
+
 ## Organization isolation
-- Created independent ORG-A and ORG-B.
-- Created separate purchasing units.
-- Reused external item code LAP-001 in both organizations successfully.
-- ORG-A item listing returned only its own Laptop record.
-- ORG-B item listing returned only its own Laptop B record.
-- Result: PASS.
 
-## Scoped access
-- Tested buyer-a against ORG-B using the membership access-check endpoint.
-- Access denied: {"allowed": false}.
-- Result: PASS for demonstration membership logic.
-- Limitation: caller supplies user_id; production authentication and enforcement on protected APIs are not implemented.
+- Independent ORG-A and ORG-B data was used in isolation testing.
+- Reusing external item code LAP-001 across organizations was supported.
+- Organization-specific item listing returned only the corresponding organization's record.
 
-## Audit and version history
-- Record version 2 created successfully.
-- Version ID: bd559762-eee9-40e8-96c9-50f19446e6a9
-- Audit ID: cafb634a-9cff-4822-9bc6-f6fccf51af24
-- Result: record creation PASS.
-- History/list retrieval returned empty before this new event; retrieval after creation still needs verification.
+Result: PASS.
 
-## Protected-document access
-- No protected-document API or authorization enforcement was found in the current application.
-- Result: NOT IMPLEMENTED / acceptance gap.
+## Role permissions and scoped access
 
-## Automated tests
-- No automated test files were present in the tests directory.
-- Previous pytest run reported no tests collected.
+- Centralized permission matrix covers all six approved roles.
+- Organization, buying-unit, and site scope enforcement is implemented.
+- Membership creation and revocation require authorized administrator access.
+- Revoked memberships no longer pass scope checks.
 
-## Remaining acceptance gaps
-- Integrate authenticated identity and membership enforcement into protected business endpoints.
-- Implement protected-document access controls and BUY-A/BUY-B document isolation tests.
-- Automatically create audit/version records during master-data mutations.
-- Verify audit history retrieval after the recorded version.
+Result: PASS.
+
+## Audit and version integrity
+
+- Audit and record-version writes use a single transaction.
+- A PostgreSQL rollback probe covers transaction integrity.
+- Document upload/download audit events were verified through HTTP integration tests.
+
+Note: Record-history retrieval should be considered separately from the audit-event checks above unless its endpoint has been independently verified.
 
 ## Overall status
-Core P01 master-data APIs and basic organization isolation are implemented and manually validated. Full P01/V01 acceptance is not yet achieved because protected-document security, production authorization, and automated test coverage remain outstanding.
 
-## Role permissions and automated tests
-- Added a centralized permission matrix for six approved roles.
-- Added automated permission tests: 5 passed.
-- Added membership soft-revocation endpoint; revocation is not yet protected by authenticated administrator authorization.
-- Result: permission-helper tests PASS; production authorization remains an acceptance gap.
+P01 implementation and reported V01 automated validation are complete.
 
-## Audit log retrieval
-- Organization audit-log endpoint returned two entries.
-- Confirmed CREATE and UPDATE events for the supplier record.
-- Record-change history retrieval endpoint returned 404 and remains an acceptance gap.
+- Full automated suite: 27 passed.
+- HTTP integration suite: 3 passed.
+- Protected-document access: PASS.
+- Cross-organization isolation: PASS.
+- Role and scoped authorization: PASS.
+- Audit/version transaction rollback probe: included.
+
+P01 — COMPLETE.

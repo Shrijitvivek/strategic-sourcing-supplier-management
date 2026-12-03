@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .auth import get_current_user, require_membership
 from .database import get_db
 from .models import (
     Category, Currency, ItemOrService, Organization, UnitOfMeasure
@@ -32,8 +33,10 @@ class ItemCreate(BaseModel):
 def create_item(
     organization_id: UUID,
     payload: ItemCreate,
+    user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    require_membership(db, user, organization_id, "master_data.create")
     # Ensure the category belongs to this organization.
     if db.get(Organization, organization_id) is None:
         raise HTTPException(404, "Organization not found")
@@ -85,7 +88,9 @@ def create_item(
 
 
 @router.get("")
-def list_items(organization_id: UUID, db: Session = Depends(get_db)):
+def list_items(organization_id: UUID, user=Depends(get_current_user),
+               db: Session = Depends(get_db)):
+    require_membership(db, user, organization_id, "master_data.read")
     # Filter every query by organization to prevent cross-organization exposure.
     if db.get(Organization, organization_id) is None:
         raise HTTPException(404, "Organization not found")

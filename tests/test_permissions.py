@@ -74,3 +74,10 @@ def test_inactive_and_foreign_memberships_denied():
 def test_site_membership_rejects_wrong_buying_unit():
     m = member("procurement_officer", unit=UNIT_A, site=SITE_A)
     assert not has_scoped_permission(m, "procurement.read", ORG, UNIT_B, SITE_A)
+
+
+def test_cross_organization_scope_manipulation_denied():
+    m = member("organization_administrator", org="org-b")
+    assert not has_scoped_permission(
+        m, "membership.create", ORG, UNIT_A, SITE_A
+    )

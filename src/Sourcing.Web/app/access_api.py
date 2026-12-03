@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .auth import get_current_user, require_membership
 from .database import get_db
 from .models import Membership, Organization, BuyingUnit, Site
 from .permissions import has_scoped_permission
@@ -16,7 +17,8 @@ ALLOWED_ROLES = {"organization_administrator", "procurement_manager", "procureme
 
 
 class MembershipCreate(BaseModel):
-    user_id: str = Field(min_length=1, max_length=200)
+    model_config = {"extra": "forbid"}
+    target_user_id: str = Field(min_length=1, max_length=200)
     role: str
     buying_unit_id: UUID | None = None
     site_id: UUID | None = None
@@ -27,8 +29,10 @@ class MembershipCreate(BaseModel):
 def create_membership(
     organization_id: UUID,
     payload: MembershipCreate,
+    user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    require_membership(db, user, organization_id, "membership.create")
     role = payload.role.lower()
     if role not in ALLOWED_ROLES:
         raise HTTPException(422, "Unsupported role")
@@ -61,7 +65,7 @@ def create_membership(
             raise HTTPException(403, "Site belongs to another buying unit")
 
     membership = Membership(
-        user_id=payload.user_id,
+        user_id=payload.target_user_id,
         organization_id=organization_id,
         buying_unit_id=payload.buying_unit_id,
         site_id=payload.site_id,
@@ -87,7 +91,12 @@ def create_membership(
 
 # Lists memberships only inside the requested organization.
 @router.get("/organizations/{organization_id}/memberships")
-def list_memberships(organization_id: UUID, db: Session = Depends(get_db)):
+def list_memberships(
+    organization_id: UUID,
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_membership(db, user, organization_id, "membership.read")
     records = db.scalars(select(Membership).where(
         Membership.organization_id == organization_id,
         Membership.is_active.is_(True),
@@ -108,12 +117,14 @@ def list_memberships(organization_id: UUID, db: Session = Depends(get_db)):
 @router.get("/organizations/{organization_id}/access-check")
 def check_access(
     organization_id: UUID,
-    user_id: str,
-    permission: str,
+    permission: str | None = None,
     buying_unit_id: UUID | None = None,
     site_id: UUID | None = None,
     db: Session = Depends(get_db),
+    user=Depends(get_current_user),
 ):
+    if permission is None:
+        raise HTTPException(422, "Permission required")
     # Validate requested scopes against active records in this organization.
     if buying_unit_id is not None:
         unit = db.scalar(select(BuyingUnit).where(
@@ -138,7 +149,7 @@ def check_access(
 
     # Grant only permissions present in the stored role and matching scope.
     memberships = db.scalars(select(Membership).where(
-        Membership.user_id == user_id,
+        Membership.user_id == user["user_id"],
         Membership.organization_id == organization_id,
         Membership.is_active.is_(True),
     )).all()
@@ -159,7 +170,9 @@ def revoke_membership(
     organization_id: UUID,
     membership_id: UUID,
     db: Session = Depends(get_db),
+    user=Depends(get_current_user),
 ):
+    require_membership(db, user, organization_id, "membership.deactivate")
     membership = db.scalar(select(Membership).where(
         Membership.id == membership_id,
         Membership.organization_id == organization_id,

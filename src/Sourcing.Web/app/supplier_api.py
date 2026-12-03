@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .auth import get_current_user, require_membership
 from .database import get_db
 from .models import Supplier, SupplierScopeStatus, Category, Site
 
@@ -31,7 +32,9 @@ class ScopeCreate(BaseModel):
 # Creates a supplier within one organization; duplicate codes are rejected by the database constraint.
 @router.post("/organizations/{organization_id}/suppliers")
 def create_supplier(organization_id: UUID, payload: SupplierCreate,
+                    user=Depends(get_current_user),
                     db: Session = Depends(get_db)):
+    require_membership(db, user, organization_id, "procurement.create")
     item = Supplier(
         organization_id=organization_id,
         supplier_code=payload.supplier_code,
@@ -50,7 +53,9 @@ def create_supplier(organization_id: UUID, payload: SupplierCreate,
 
 # Returns only active suppliers belonging to the requested organization.
 @router.get("/organizations/{organization_id}/suppliers")
-def list_suppliers(organization_id: UUID, db: Session = Depends(get_db)):
+def list_suppliers(organization_id: UUID, user=Depends(get_current_user),
+                   db: Session = Depends(get_db)):
+    require_membership(db, user, organization_id, "procurement.read")
     records = db.scalars(
         select(Supplier).where(
             Supplier.organization_id == organization_id,
@@ -64,6 +69,7 @@ def list_suppliers(organization_id: UUID, db: Session = Depends(get_db)):
 # Assigns a supplier to a category and site after checking organization ownership.
 @router.post("/suppliers/{supplier_id}/scopes")
 def assign_supplier_scope(supplier_id: UUID, payload: ScopeCreate,
+                          user=Depends(get_current_user),
                           db: Session = Depends(get_db)):
     supplier = db.get(Supplier, supplier_id)
     category = db.get(Category, payload.category_id)
@@ -73,6 +79,11 @@ def assign_supplier_scope(supplier_id: UUID, payload: ScopeCreate,
         raise HTTPException(404, "Active supplier not found")
     if not category or not site:
         raise HTTPException(404, "Category or site not found")
+    require_membership(
+        db, user, supplier.organization_id,
+        "procurement.update", site.buying_unit_id if site else None,
+        payload.site_id
+    )
 # Prevents assigning a supplier to a category or site outside its organization.
     if category.organization_id != supplier.organization_id:
         raise HTTPException(403, "Category belongs to another organization")

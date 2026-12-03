@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .auth import get_current_user, require_membership
 from .database import get_db
 from .models import Organization, AuditLog, RecordVersion
 
@@ -12,11 +13,10 @@ router = APIRouter(prefix="/api/v1", tags=["Audit and Version History"])
 
 
 class RecordChange(BaseModel):
+    model_config = {"extra": "forbid"}
     entity_type: str = Field(min_length=1, max_length=100)
     entity_id: UUID
     version: int = Field(ge=1)
-    actor_id: str = Field(min_length=1, max_length=200)
-    actor_role: str = Field(min_length=1, max_length=50)
     scope_type: str = Field(min_length=1, max_length=50)
     scope_id: UUID | None = None
     action: str = Field(min_length=1, max_length=100)
@@ -31,7 +31,9 @@ def record_change(
     organization_id: UUID,
     payload: RecordChange,
     db: Session = Depends(get_db),
+    user=Depends(get_current_user),
 ):
+    member = require_membership(db, user, organization_id, "master_data.update")
     organization = db.scalar(select(Organization).where(
         Organization.id == organization_id,
         Organization.is_active.is_(True),
@@ -52,12 +54,12 @@ def record_change(
         entity_id=payload.entity_id,
         version=payload.version,
         snapshot=payload.snapshot,
-        changed_by=payload.actor_id,
+        changed_by=user["user_id"],
         reason=payload.reason,
     )
     audit = AuditLog(
-        actor_id=payload.actor_id,
-        actor_role=payload.actor_role,
+        actor_id=user["user_id"],
+        actor_role=member.role,
         organization_id=organization_id,
         scope_type=payload.scope_type,
         scope_id=payload.scope_id,
@@ -71,7 +73,11 @@ def record_change(
 
     # Both records commit together so an audit event cannot lack its snapshot.
     db.add_all([version, audit])
-    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return {
         "version_id": str(version.id),
         "audit_id": str(audit.id),
@@ -88,8 +94,10 @@ def get_history(
     organization_id: UUID,
     entity_type: str,
     entity_id: UUID,
+    user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    require_membership(db, user, organization_id, "audit.read")
     records = db.scalars(
         select(RecordVersion)
         .join(AuditLog, (AuditLog.entity_type == RecordVersion.entity_type)
@@ -117,7 +125,12 @@ def get_history(
 
 # Returns audit events belonging only to the requested organization.
 @router.get("/organizations/{organization_id}/audit-logs")
-def get_audit_logs(organization_id: UUID, db: Session = Depends(get_db)):
+def get_audit_logs(
+    organization_id: UUID,
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_membership(db, user, organization_id, "audit.read")
     records = db.scalars(
         select(AuditLog)
         .where(AuditLog.organization_id == organization_id)

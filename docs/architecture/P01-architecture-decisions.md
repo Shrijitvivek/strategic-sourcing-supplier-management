@@ -75,6 +75,20 @@ Role membership alone does not bypass organization, buying-unit or site restrict
 
 P01/V01 may use a controlled fixture or existing authorized artifact mechanism to demonstrate access controls.
 
+## Demo Identity and Test Tokens
+
+Production environments must configure `JWT_SECRET` with a secret supplied by their
+deployment secret manager. Test tokens may be issued only in development by
+generating an HS256 JWT with the same `JWT_SECRET` and required `sub` and `exp`
+claims. A documented local example is:
+
+```sh
+JWT_SECRET='local-only-secret' python -c "import os,jwt,time; print(jwt.encode({'sub':'test-user','exp':int(time.time())+3600},os.environ['JWT_SECRET'],algorithm='HS256'))"
+```
+
+Never use a demo secret or test token in production. The JWT role is not trusted;
+role and scope are always resolved from active `memberships` rows for `sub`.
+
 ## 7. Identity Integration and Audit
 
 - Use verified identities and server-enforced permission grants.

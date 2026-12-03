@@ -6,8 +6,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .auth import get_current_user, require_membership
 from .database import get_db
-from .models import Organization, BuyingUnit, Site
+from .models import Organization, BuyingUnit, Site, Membership
+from .permissions import has_permission
 
 # Keeps organization, buying-unit and site management under one API group.
 router = APIRouter(prefix="/api/v1", tags=["Organization Management"])
@@ -34,7 +36,21 @@ class SiteCreate(BaseModel):
 
 # Creates an organization and rejects duplicate organization codes.
 @router.post("/organizations")
-def create_organization(payload: OrganizationCreate, db: Session = Depends(get_db)):
+def create_organization(
+    payload: OrganizationCreate,
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    # Organization creation is a privileged platform action; no organization is
+    # available to scope-check until it is created.
+    memberships = db.scalars(select(Membership).where(
+        Membership.user_id == user["user_id"],
+        Membership.is_active.is_(True),
+    )).all()
+    if not any(m.role == "organization_administrator"
+               and has_permission(m.role, "organization.create")
+               for m in memberships):
+        raise HTTPException(403, "Permission denied")
     item = Organization(code=payload.code, name=payload.name)
     db.add(item)
     try:
@@ -48,7 +64,12 @@ def create_organization(payload: OrganizationCreate, db: Session = Depends(get_d
 
 # Lists active organizations without exposing inactive records.
 @router.get("/organizations")
-def list_organizations(db: Session = Depends(get_db)):
+def list_organizations(
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not user:
+        raise HTTPException(401, "Bearer token required")
     records = db.scalars(
         select(Organization).where(Organization.is_active.is_(True))
         .order_by(Organization.code)
@@ -63,8 +84,10 @@ def list_organizations(db: Session = Depends(get_db)):
 @router.post("/organizations/{organization_id}/buying-units")
 def create_buying_unit(
     organization_id: UUID, payload: BuyingUnitCreate,
+    user=Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    require_membership(db, user, organization_id, "buying_unit.create")
     organization = db.scalar(select(Organization).where(Organization.id == organization_id, Organization.is_active.is_(True)))
     if not organization or not organization.is_active:
         raise HTTPException(404, "Active organization not found")
@@ -89,7 +112,12 @@ def create_buying_unit(
 
 # Lists only active buying units belonging to the requested organization.
 @router.get("/organizations/{organization_id}/buying-units")
-def list_buying_units(organization_id: UUID, db: Session = Depends(get_db)):
+def list_buying_units(
+    organization_id: UUID,
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_membership(db, user, organization_id, "buying_unit.read")
     records = db.scalars(
         select(BuyingUnit).where(
             BuyingUnit.organization_id == organization_id,
@@ -106,8 +134,10 @@ def list_buying_units(organization_id: UUID, db: Session = Depends(get_db)):
 @router.post("/organizations/{organization_id}/buying-units/{buying_unit_id}/sites")
 def create_site(
     organization_id: UUID, buying_unit_id: UUID, payload: SiteCreate,
+    user=Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    require_membership(db, user, organization_id, "site.create", buying_unit_id)
     organization = db.scalar(select(Organization).where(Organization.id == organization_id, Organization.is_active.is_(True)))
     buying_unit = db.get(BuyingUnit, buying_unit_id)
 
@@ -142,8 +172,10 @@ def create_site(
 # Lists active sites scoped to both the organization and buying unit.
 @router.get("/organizations/{organization_id}/buying-units/{buying_unit_id}/sites")
 def list_sites(
-    organization_id: UUID, buying_unit_id: UUID, db: Session = Depends(get_db)
+    organization_id: UUID, buying_unit_id: UUID,
+    user=Depends(get_current_user), db: Session = Depends(get_db)
 ):
+    require_membership(db, user, organization_id, "site.read", buying_unit_id)
     buying_unit = db.get(BuyingUnit, buying_unit_id)
     if not buying_unit or not buying_unit.is_active:
         raise HTTPException(404, "Active buying unit not found")

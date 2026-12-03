@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .auth import get_current_user, require_membership
 from .database import get_db
 from .models import Category, Organization
 
@@ -22,7 +23,9 @@ class CategoryCreate(BaseModel):
 
 @router.post("")
 def create_category(organization_id: UUID, payload: CategoryCreate,
+                   user=Depends(get_current_user),
                    db: Session = Depends(get_db)):
+    require_membership(db, user, organization_id, "master_data.create")
     # Prevent categories from being created for nonexistent organizations.
     if db.get(Organization, organization_id) is None:
         raise HTTPException(404, "Organization not found")
@@ -50,7 +53,9 @@ def create_category(organization_id: UUID, payload: CategoryCreate,
 
 
 @router.get("")
-def list_categories(organization_id: UUID, db: Session = Depends(get_db)):
+def list_categories(organization_id: UUID, user=Depends(get_current_user),
+                    db: Session = Depends(get_db)):
+    require_membership(db, user, organization_id, "master_data.read")
     # Always filter by organization to prevent cross-organization data exposure.
     if db.get(Organization, organization_id) is None:
         raise HTTPException(404, "Organization not found")
@@ -82,8 +87,10 @@ def update_category(
     organization_id: UUID,
     category_id: UUID,
     payload: CategoryUpdate,
+    user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    require_membership(db, user, organization_id, "master_data.update")
     # Only update a category belonging to the requested organization.
     item = db.scalar(
         select(Category).where(
