@@ -1,13 +1,17 @@
 
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Integer,
     JSON,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -128,6 +132,40 @@ class ItemOrService(TimestampMixin, Base):
     currency_code: Mapped[str] = mapped_column(
         ForeignKey("currencies.code", name="fk_items_services_currency_code_currencies"), nullable=False
     )
+
+
+
+# Preserves each original demand source line and revision.
+class DemandLine(TimestampMixin, Base):
+    __tablename__ = "demand_lines"
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id", "source_line_ref", "source_revision",
+            name="uq_demand_source_revision",
+        ),
+        CheckConstraint("quantity > 0", name="ck_demand_quantity_positive"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id"), nullable=False, index=True
+    )
+    site_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("sites.id"), nullable=False, index=True
+    )
+    item_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("items_services.id"), nullable=False, index=True
+    )
+    source_line_ref: Mapped[str] = mapped_column(String(160), nullable=False)
+    source_revision: Mapped[str] = mapped_column(String(80), nullable=False)
+    spec_revision: Mapped[str] = mapped_column(String(80), nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
+    unit_code: Mapped[str] = mapped_column(
+        ForeignKey("units_of_measure.code"), nullable=False
+    )
+    need_by: Mapped[date] = mapped_column(Date, nullable=False)
+    requested_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), default="Draft", nullable=False)
 
 
 # Connects users to organizations and defines their roles and access scope
