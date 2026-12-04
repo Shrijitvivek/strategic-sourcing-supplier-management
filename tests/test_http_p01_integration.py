@@ -462,9 +462,9 @@ def test_p02_csv_rejects_unauthenticated_upload(client, db):
     assert response.status_code in (401, 403)
 
 
-def _p02_create_draft_demand(client, org, site, item, user, source="APPROVAL-1"):
+def _p02_create_draft_demand(client, org, site, item, user, source="APPROVAL-1", quantity=10):
     header = "sourceLineRef,sourceRevision,siteRef,itemRef,specRevision,quantity,unit,needBy\n"
-    row = f"{source},R1,{site.code},{item.external_code},SPEC-1,10,EA,2027-01-15\n"
+    row = f"{source},R1,{site.code},{item.external_code},SPEC-1,{quantity},EA,2027-01-15\n"
     response = _p02_csv_request(client, org, user, header + row)
     assert response.status_code == 201, response.text
     return response.json()["demands"][0]["id"]
@@ -618,9 +618,9 @@ def test_p02_demand_consolidation_preserves_sources_and_prevents_reuse(client, d
     officer_headers = {"Authorization": f"Bearer {token(officer)}"}
 
     ids = []
-    for source in ("CONSOLIDATE-1", "CONSOLIDATE-2"):
+    for source, quantity in (("CONSOLIDATE-1", 60), ("CONSOLIDATE-2", 40)):
         demand_id = _p02_create_draft_demand(
-            client, org, site, item, officer, source=source
+            client, org, site, item, officer, source=source, quantity=quantity
         )
         approved = client.post(
             f"/api/v1/organizations/{org.id}/demands/{demand_id}/decision",
@@ -640,14 +640,20 @@ def test_p02_demand_consolidation_preserves_sources_and_prevents_reuse(client, d
     )
     assert response.status_code == 201, response.text
     body = response.json()
-    assert body["totalQuantity"] == "20.000000"
+    assert body["totalQuantity"] == "100.000000"
     assert len(body["sourceDemandIds"]) == 2
 
     group = db.get(DemandConsolidation, uuid.UUID(body["id"]))
-    assert group.total_quantity == 20
+    assert group.total_quantity == 100
     assert db.query(DemandConsolidationMember).filter(
         DemandConsolidationMember.consolidation_id == group.id
     ).count() == 2
+
+    members = db.query(DemandConsolidationMember).filter(
+        DemandConsolidationMember.consolidation_id == group.id
+    ).all()
+    assert {str(member.source_demand_id) for member in members} == set(ids)
+    assert [db.get(DemandLine, uuid.UUID(demand_id)).quantity for demand_id in ids] == [60, 40]
 
     for demand_id in ids:
         saved = db.get(DemandLine, uuid.UUID(demand_id))
