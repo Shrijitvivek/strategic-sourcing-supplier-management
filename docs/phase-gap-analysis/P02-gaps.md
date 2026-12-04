@@ -1,0 +1,7 @@
+# P02 Phase-Gap Analysis
+
+| ID | Requirement | Observed limitation | Impact | Final-review disposition |
+|---|---|---|---|---|
+| SS-OQ-02 | Business-owner decision on demand consolidation compatibility rules | Current implementation conservatively requires exact matches for organization, site, item, specification revision, unit and need-by date. No owner-approved policy decision is recorded in the available project evidence. | Broader or alternative grouping rules cannot be treated as approved business behavior. | Open owner decision. Retain exact-match behavior; obtain and record the authorized owner's decision before treating the policy as final. |
+| GAP-P01-AUDIT-01 | Audit/history changes should be tied to authorized master-data mutations | Standalone record-changes endpoint permits authorized callers to submit history snapshots independently of master-data mutations. | Audit history may contain caller-submitted records not directly tied to a corresponding mutation. | Deferred to final review; non-blocking P02 scope gap unless the P01 owner determines otherwise. Do not redesign P01 during P02 closure. |
+| GAP-P01-EVIDENCE-01 | Reconcile predecessor P01 approval and source evidence | P01 source commit is available in repository history, but the available P02 workspace does not establish the formal P01 approval record or original feeder evidence. | Limits independent traceability of predecessor approval and source provenance. | Record as a non-blocking evidence limitation for final review; do not create new P02 acceptance requirements. |
