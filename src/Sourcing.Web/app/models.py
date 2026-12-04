@@ -158,6 +158,7 @@ class DemandLine(TimestampMixin, Base):
     )
     source_line_ref: Mapped[str] = mapped_column(String(160), nullable=False)
     source_revision: Mapped[str] = mapped_column(String(80), nullable=False)
+    previous_revision_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("demand_lines.id"), nullable=True, index=True)
     spec_revision: Mapped[str] = mapped_column(String(80), nullable=False)
     quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
     allocated_quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False, default=Decimal("0"), server_default="0")

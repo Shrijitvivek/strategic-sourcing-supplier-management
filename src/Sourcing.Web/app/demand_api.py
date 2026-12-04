@@ -784,3 +784,112 @@ def consolidate_demands(
         "unit": first.unit_code,
         "status": "Consolidated",
     }
+
+
+class DemandAmendmentRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    source_revision: str = Field(alias="sourceRevision", min_length=1, max_length=80)
+    expected_version: int = Field(alias="expectedVersion", ge=1)
+    reason: str = Field(min_length=3, max_length=500)
+    quantity: Decimal | None = Field(default=None, gt=0, max_digits=18, decimal_places=6)
+    need_by: date | None = Field(default=None, alias="needBy")
+
+
+@router.post("/{demand_id}/amendments", status_code=201)
+def amend_demand(
+    organization_id: UUID,
+    demand_id: UUID,
+    payload: DemandAmendmentRequest,
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    original = db.scalar(select(DemandLine).where(
+        DemandLine.id == demand_id,
+        DemandLine.organization_id == organization_id,
+    ))
+    if original is None:
+        raise HTTPException(404, "Demand not found")
+
+    site = db.get(Site, original.site_id)
+    member = require_membership(
+        db, user, organization_id, "procurement.create",
+        buying_unit_id=site.buying_unit_id, site_id=site.id,
+    )
+
+    if original.version != payload.expected_version:
+        raise HTTPException(409, "Demand version is stale")
+    if original.status not in ("Draft", "Approved"):
+        raise HTTPException(409, "Only Draft or Approved demands can be amended")
+    if Decimal(original.allocated_quantity or 0) > 0:
+        raise HTTPException(409, "Allocated demand cannot be amended")
+    if payload.source_revision.strip() == original.source_revision:
+        raise HTTPException(400, "Amendment must use a new source revision")
+
+    amended = DemandLine(
+        organization_id=original.organization_id,
+        site_id=original.site_id,
+        item_id=original.item_id,
+        source_line_ref=original.source_line_ref,
+        source_revision=payload.source_revision.strip(),
+        spec_revision=original.spec_revision,
+        quantity=payload.quantity if payload.quantity is not None else original.quantity,
+        allocated_quantity=Decimal("0"),
+        unit_code=original.unit_code,
+        need_by=payload.need_by if payload.need_by is not None else original.need_by,
+        requested_by=user["user_id"],
+        status="Draft",
+        previous_revision_id=original.id,
+    )
+
+    original.status = "Amended"
+    original.version += 1
+    db.add(amended)
+
+    try:
+        db.flush()
+        record_mutation(
+            db, user_id=user["user_id"], actor_role=member.role,
+            organization_id=organization_id, scope_type="site",
+            scope_id=site.id, action="demand.amended",
+            entity_type="DemandLine", entity_id=original.id,
+            entity_version=original.version, reason=payload.reason,
+            snapshot={
+                "id": str(original.id),
+                "sourceLineRef": original.source_line_ref,
+                "sourceRevision": original.source_revision,
+                "status": original.status,
+                "successorId": str(amended.id),
+            },
+        )
+        record_mutation(
+            db, user_id=user["user_id"], actor_role=member.role,
+            organization_id=organization_id, scope_type="site",
+            scope_id=site.id, action="demand.amendment_created",
+            entity_type="DemandLine", entity_id=amended.id,
+            entity_version=1, reason=payload.reason,
+            snapshot={
+                "id": str(amended.id),
+                "sourceLineRef": amended.source_line_ref,
+                "sourceRevision": amended.source_revision,
+                "quantity": str(amended.quantity),
+                "needBy": amended.need_by.isoformat(),
+                "previousRevisionId": str(original.id),
+                "status": amended.status,
+            },
+        )
+        db.commit()
+        db.refresh(amended)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "This source revision already exists")
+
+    return {
+        "id": str(amended.id),
+        "previousRevisionId": str(original.id),
+        "sourceLineRef": amended.source_line_ref,
+        "sourceRevision": amended.source_revision,
+        "quantity": str(amended.quantity),
+        "needBy": amended.need_by.isoformat(),
+        "status": amended.status,
+        "version": amended.version,
+    }
