@@ -21,5 +21,6 @@
 - Audit ID: 5bcb074e-8881-4a75-8518-2ea9e2c8288d
 
 ## Limitations
-- Existing master-data update endpoints are not automatically connected to this audit service.
-- Actor identity is supplied by the caller; production authentication is still required.
+- P01 master-data mutations now use a shared audit/version helper where implemented, but a complete live ERP or identity-provider integration remains outside P01.
+- JWT verification is implemented; production secret and external identity-provider deployment remain environment responsibilities.
+- This worktree result is uncommitted and has not received formal P01 acceptance.

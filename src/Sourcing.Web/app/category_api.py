@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from .auth import get_current_user, require_membership
 from .database import get_db
 from .models import Category, Organization
+from .audit_helpers import record_mutation
 
 router = APIRouter(prefix="/api/v1/organizations/{organization_id}/categories",
                    tags=["Category Master Data"])
@@ -25,7 +26,7 @@ class CategoryCreate(BaseModel):
 def create_category(organization_id: UUID, payload: CategoryCreate,
                    user=Depends(get_current_user),
                    db: Session = Depends(get_db)):
-    require_membership(db, user, organization_id, "master_data.create")
+    member = require_membership(db, user, organization_id, "master_data.create")
     # Prevent categories from being created for nonexistent organizations.
     if db.get(Organization, organization_id) is None:
         raise HTTPException(404, "Organization not found")
@@ -36,6 +37,16 @@ def create_category(organization_id: UUID, payload: CategoryCreate,
         name=payload.name.strip(),
     )
     db.add(category)
+    db.flush()
+    record_mutation(
+        db, user_id=user["user_id"], actor_role=member.role,
+        organization_id=organization_id, scope_type="organization",
+        scope_id=organization_id, action="category.created",
+        entity_type="Category", entity_id=category.id,
+        entity_version=1, reason="Category created",
+        snapshot={"code": category.code, "name": category.name,
+                  "is_active": category.is_active},
+    )
 
     try:
         db.commit()
@@ -90,7 +101,7 @@ def update_category(
     user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    require_membership(db, user, organization_id, "master_data.update")
+    member = require_membership(db, user, organization_id, "master_data.update")
     # Only update a category belonging to the requested organization.
     item = db.scalar(
         select(Category).where(
@@ -101,7 +112,19 @@ def update_category(
     if item is None:
         raise HTTPException(404, "Category not found")
 
+    previous_version = item.version
     item.name = payload.name.strip()
+    item.version = previous_version + 1
+    record_mutation(
+        db, user_id=user["user_id"], actor_role=member.role,
+        organization_id=organization_id, scope_type="organization",
+        scope_id=organization_id, action="category.updated",
+        entity_type="Category", entity_id=item.id,
+        entity_version=item.version, reason="Category name updated",
+        snapshot={"code": item.code, "name": item.name,
+                  "is_active": item.is_active},
+        details={"previous_version": previous_version},
+    )
     db.commit()
     db.refresh(item)
 

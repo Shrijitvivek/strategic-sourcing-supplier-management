@@ -65,18 +65,20 @@ Result: PASS.
 - Audit and record-version writes use a single transaction.
 - A PostgreSQL rollback probe covers transaction integrity.
 - Document upload/download audit events were verified through HTTP integration tests.
-
-Note: Record-history retrieval should be considered separately from the audit-event checks above unless its endpoint has been independently verified.
+- Category mutation regression verifies matching audit and version rows.
+- Authorized history retrieval and unauthorized history denial are HTTP-tested.
 
 ## Overall status
 
-P01 implementation and reported V01 automated validation are complete.
+P01 correction validation completed in the uncommitted worktree.
 
-- Full automated suite: 27 passed.
-- HTTP integration suite: 3 passed.
+- Tested worktree HEAD: `581a71ad959ab257f8f38182708f7a60043fff4b`
+- Full automated suite: **30 passed, 1 warning**.
+- P01-C01: PASS.
+- P01-C02: PASS.
+- P01-C03: PASS.
 - Protected-document access: PASS.
 - Cross-organization isolation: PASS.
 - Role and scoped authorization: PASS.
-- Audit/version transaction rollback probe: included.
-
-P01 — COMPLETE.
+- Audit/version transaction rollback probe: PASS.
+- P01 formal acceptance remains pending until the submission evidence is reviewed and approved.

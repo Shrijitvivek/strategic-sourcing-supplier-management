@@ -10,6 +10,7 @@ from .auth import get_current_user, require_membership
 from .database import get_db
 from .models import Membership, Organization, BuyingUnit, Site
 from .permissions import has_scoped_permission
+from .audit_helpers import record_mutation
 
 router = APIRouter(prefix="/api/v1", tags=["Access Control"])
 
@@ -32,7 +33,7 @@ def create_membership(
     user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    require_membership(db, user, organization_id, "membership.create")
+    member = require_membership(db, user, organization_id, "membership.create")
     role = payload.role.lower()
     if role not in ALLOWED_ROLES:
         raise HTTPException(422, "Unsupported role")
@@ -72,6 +73,19 @@ def create_membership(
         role=role,
     )
     db.add(membership)
+    db.flush()
+    record_mutation(
+        db, user_id=user["user_id"], actor_role=member.role,
+        organization_id=organization_id, scope_type="organization",
+        scope_id=organization_id, action="membership.created",
+        entity_type="Membership", entity_id=membership.id,
+        entity_version=1, reason="Membership created",
+        snapshot={"target_user_id": membership.user_id,
+                  "role": membership.role,
+                  "buying_unit_id": str(membership.buying_unit_id) if membership.buying_unit_id else None,
+                  "site_id": str(membership.site_id) if membership.site_id else None,
+                  "is_active": membership.is_active},
+    )
     try:
         db.commit()
     except IntegrityError:
@@ -172,7 +186,7 @@ def revoke_membership(
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    require_membership(db, user, organization_id, "membership.deactivate")
+    member = require_membership(db, user, organization_id, "membership.deactivate")
     membership = db.scalar(select(Membership).where(
         Membership.id == membership_id,
         Membership.organization_id == organization_id,
@@ -182,5 +196,18 @@ def revoke_membership(
         raise HTTPException(404, "Active membership not found")
 
     membership.is_active = False
+    membership.version = getattr(membership, "version", 1) + 1
+    record_mutation(
+        db, user_id=user["user_id"], actor_role=member.role,
+        organization_id=organization_id, scope_type="organization",
+        scope_id=organization_id, action="membership.revoked",
+        entity_type="Membership", entity_id=membership.id,
+        entity_version=membership.version, reason="Membership revoked",
+        snapshot={"target_user_id": membership.user_id,
+                  "role": membership.role,
+                  "buying_unit_id": str(membership.buying_unit_id) if membership.buying_unit_id else None,
+                  "site_id": str(membership.site_id) if membership.site_id else None,
+                  "is_active": membership.is_active},
+    )
     db.commit()
     return {"status": "revoked", "membership_id": str(membership.id)}

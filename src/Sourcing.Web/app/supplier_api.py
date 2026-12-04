@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from .auth import get_current_user, require_membership
 from .database import get_db
 from .models import Supplier, SupplierScopeStatus, Category, Site
+from .audit_helpers import record_mutation
 
 # Supplier endpoints are grouped under the versioned API prefix.
 router = APIRouter(prefix="/api/v1", tags=["Suppliers"])
@@ -34,13 +35,23 @@ class ScopeCreate(BaseModel):
 def create_supplier(organization_id: UUID, payload: SupplierCreate,
                     user=Depends(get_current_user),
                     db: Session = Depends(get_db)):
-    require_membership(db, user, organization_id, "procurement.create")
+    member = require_membership(db, user, organization_id, "procurement.create")
     item = Supplier(
         organization_id=organization_id,
         supplier_code=payload.supplier_code,
         name=payload.name,
     )
     db.add(item)
+    db.flush()
+    record_mutation(
+        db, user_id=user["user_id"], actor_role=member.role,
+        organization_id=organization_id, scope_type="organization",
+        scope_id=organization_id, action="supplier.created",
+        entity_type="Supplier", entity_id=item.id,
+        entity_version=1, reason="Supplier created",
+        snapshot={"supplier_code": item.supplier_code, "name": item.name,
+                  "is_active": item.is_active},
+    )
     try:
         db.commit()
     except Exception:
@@ -79,7 +90,7 @@ def assign_supplier_scope(supplier_id: UUID, payload: ScopeCreate,
         raise HTTPException(404, "Active supplier not found")
     if not category or not site:
         raise HTTPException(404, "Category or site not found")
-    require_membership(
+    member = require_membership(
         db, user, supplier.organization_id,
         "procurement.update", site.buying_unit_id if site else None,
         payload.site_id
@@ -100,6 +111,19 @@ def assign_supplier_scope(supplier_id: UUID, payload: ScopeCreate,
         authorized_by=payload.authorized_by,
     )
     db.add(scope)
+    db.flush()
+    record_mutation(
+        db, user_id=user["user_id"], actor_role=member.role,
+        organization_id=supplier.organization_id, scope_type="site",
+        scope_id=scope.site_id, action="supplier.scope_assigned",
+        entity_type="SupplierScopeStatus", entity_id=scope.id,
+        entity_version=1, reason="Supplier scope status assigned",
+        snapshot={"supplier_id": str(scope.supplier_id),
+                  "category_id": str(scope.category_id),
+                  "site_id": str(scope.site_id), "status": scope.status,
+                  "rule_version": scope.rule_version,
+                  "authorized_by": scope.authorized_by},
+    )
     db.commit()
     db.refresh(scope)
     return {"id": str(scope.id), "supplier_id": str(scope.supplier_id),

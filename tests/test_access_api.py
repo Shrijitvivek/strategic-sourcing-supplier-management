@@ -26,11 +26,14 @@ class FakeDB:
     def commit(self):
         self.committed = True
 
+    def add_all(self, records):
+        self.added = records
+
 
 def make_member(org, unit=None, role="procurement_officer"):
     return SimpleNamespace(
-        id=uuid4(), organization_id=org, buying_unit_id=unit,
-        site_id=None, role=role, is_active=True
+        id=uuid4(), user_id="target-user", organization_id=org, buying_unit_id=unit,
+        site_id=None, role=role, is_active=True, version=1
     )
 
 

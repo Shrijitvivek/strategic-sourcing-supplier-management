@@ -10,6 +10,7 @@ from .auth import get_current_user, require_membership
 from .database import get_db
 from .models import Organization, BuyingUnit, Site, Membership
 from .permissions import has_permission
+from .audit_helpers import record_mutation
 
 # Keeps organization, buying-unit and site management under one API group.
 router = APIRouter(prefix="/api/v1", tags=["Organization Management"])
@@ -47,12 +48,25 @@ def create_organization(
         Membership.user_id == user["user_id"],
         Membership.is_active.is_(True),
     )).all()
-    if not any(m.role == "organization_administrator"
-               and has_permission(m.role, "organization.create")
-               for m in memberships):
+    creator_membership = next((
+        m for m in memberships
+        if m.role == "organization_administrator"
+        and has_permission(m.role, "organization.create")
+    ), None)
+    if creator_membership is None:
         raise HTTPException(403, "Permission denied")
     item = Organization(code=payload.code, name=payload.name)
     db.add(item)
+    db.flush()
+    record_mutation(
+        db, user_id=user["user_id"], actor_role=creator_membership.role,
+        organization_id=item.id, scope_type="organization",
+        scope_id=item.id, action="organization.created",
+        entity_type="Organization", entity_id=item.id,
+        entity_version=1, reason="Organization created",
+        snapshot={"code": item.code, "name": item.name,
+                  "is_active": item.is_active},
+    )
     try:
         db.commit()
     except IntegrityError:
@@ -70,9 +84,18 @@ def list_organizations(
 ):
     if not user:
         raise HTTPException(401, "Bearer token required")
+    memberships = db.scalars(select(Membership).where(
+        Membership.user_id == user["user_id"],
+        Membership.is_active.is_(True),
+    ).order_by(Membership.organization_id)).all()
+    organization_ids = {m.organization_id for m in memberships}
+    if not organization_ids:
+        return []
     records = db.scalars(
-        select(Organization).where(Organization.is_active.is_(True))
-        .order_by(Organization.code)
+        select(Organization).where(
+            Organization.id.in_(organization_ids),
+            Organization.is_active.is_(True),
+        ).order_by(Organization.code)
     ).all()
     return [
         {"id": str(x.id), "code": x.code, "name": x.name, "version": x.version}
@@ -87,7 +110,7 @@ def create_buying_unit(
     user=Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    require_membership(db, user, organization_id, "buying_unit.create")
+    member = require_membership(db, user, organization_id, "buying_unit.create")
     organization = db.scalar(select(Organization).where(Organization.id == organization_id, Organization.is_active.is_(True)))
     if not organization or not organization.is_active:
         raise HTTPException(404, "Active organization not found")
@@ -98,6 +121,17 @@ def create_buying_unit(
         name=payload.name,
     )
     db.add(item)
+    db.flush()
+    record_mutation(
+        db, user_id=user["user_id"], actor_role=member.role,
+        organization_id=organization_id, scope_type="organization",
+        scope_id=organization_id, action="buying_unit.created",
+        entity_type="BuyingUnit", entity_id=item.id,
+        entity_version=1, reason="Buying unit created",
+        snapshot={"organization_id": str(organization_id),
+                  "code": item.code, "name": item.name,
+                  "is_active": item.is_active},
+    )
     try:
         db.commit()
     except IntegrityError:
@@ -137,7 +171,7 @@ def create_site(
     user=Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    require_membership(db, user, organization_id, "site.create", buying_unit_id)
+    member = require_membership(db, user, organization_id, "site.create", buying_unit_id)
     organization = db.scalar(select(Organization).where(Organization.id == organization_id, Organization.is_active.is_(True)))
     buying_unit = db.get(BuyingUnit, buying_unit_id)
 
@@ -156,6 +190,18 @@ def create_site(
         address=payload.address,
     )
     db.add(item)
+    db.flush()
+    record_mutation(
+        db, user_id=user["user_id"], actor_role=member.role,
+        organization_id=organization_id, scope_type="site",
+        scope_id=item.id, action="site.created",
+        entity_type="Site", entity_id=item.id,
+        entity_version=1, reason="Site created",
+        snapshot={"organization_id": str(organization_id),
+                  "buying_unit_id": str(buying_unit_id),
+                  "code": item.code, "name": item.name,
+                  "address": item.address, "is_active": item.is_active},
+    )
     try:
         db.commit()
     except IntegrityError:

@@ -2,7 +2,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
 from .auth import get_current_user, require_membership
@@ -98,13 +98,16 @@ def get_history(
     db: Session = Depends(get_db),
 ):
     require_membership(db, user, organization_id, "audit.read")
+    audit_exists = exists().where(
+        AuditLog.organization_id == organization_id,
+        AuditLog.entity_type == RecordVersion.entity_type,
+        AuditLog.entity_id == RecordVersion.entity_id,
+        AuditLog.entity_version == RecordVersion.version,
+    )
     records = db.scalars(
         select(RecordVersion)
-        .join(AuditLog, (AuditLog.entity_type == RecordVersion.entity_type)
-              & (AuditLog.entity_id == RecordVersion.entity_id)
-              & (AuditLog.entity_version == RecordVersion.version))
         .where(
-            AuditLog.organization_id == organization_id,
+            audit_exists,
             RecordVersion.entity_type == entity_type,
             RecordVersion.entity_id == entity_id,
         )

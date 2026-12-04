@@ -19,6 +19,7 @@ from app.models import (
     Membership,
     Organization,
     QualificationEvidence,
+    RecordVersion,
     Site,
     Supplier,
     SupplierScopeStatus,
@@ -132,6 +133,9 @@ def cleanup(db):
         SupplierScopeStatus.supplier_id.in_(supplier_ids)
     ))
     db.execute(delete(AuditLog).where(AuditLog.actor_id.like("http-test-%")))
+    db.execute(delete(RecordVersion).where(
+        RecordVersion.changed_by.like("http-test-%")
+    ))
     db.execute(delete(Membership).where(
         Membership.organization_id.in_(org_ids)
     ))
@@ -247,3 +251,100 @@ def test_cross_organization_supplier_scope_and_document_isolation(client, db):
         headers=headers,
     )
     assert document_attempt.status_code == 403
+
+
+def test_organization_list_is_limited_to_authenticated_memberships(client, db):
+    suffix_a = uuid.uuid4().hex[:8]
+    suffix_b = uuid.uuid4().hex[:8]
+    org_a, unit_a, site_a, category_a, supplier_a, scope_a = create_org_fixture(db, suffix_a)
+    org_b, unit_b, site_b, category_b, supplier_b, scope_b = create_org_fixture(db, suffix_b)
+    user_id = f"http-test-org-list-{suffix_a}"
+    grant(db, user_id, org_a, "read_only_user", unit_a, site_a)
+
+    response = client.get(
+        "/api/v1/organizations",
+        headers={"Authorization": f"Bearer {token(user_id)}"},
+    )
+
+    assert response.status_code == 200
+    organization_ids = {row["id"] for row in response.json()}
+    assert str(org_a.id) in organization_ids
+    assert str(org_b.id) not in organization_ids
+
+
+def test_category_mutation_creates_audit_and_history_in_same_commit(client, db):
+    suffix = uuid.uuid4().hex[:8]
+    org, unit, site, category, supplier, scope = create_org_fixture(db, suffix)
+    user_id = f"http-test-category-{suffix}"
+    grant(db, user_id, org, "master_data_steward")
+    headers = {"Authorization": f"Bearer {token(user_id)}"}
+
+    update = client.put(
+        f"/api/v1/organizations/{org.id}/categories/{category.id}",
+        headers=headers,
+        json={"name": "Updated category"},
+    )
+
+    assert update.status_code == 200
+    audit = db.scalar(select(AuditLog).where(
+        AuditLog.actor_id == user_id,
+        AuditLog.action == "category.updated",
+        AuditLog.entity_id == category.id,
+    ))
+    version = db.scalar(select(RecordVersion).where(
+        RecordVersion.changed_by == user_id,
+        RecordVersion.entity_type == "Category",
+        RecordVersion.entity_id == category.id,
+        RecordVersion.version == 2,
+    ))
+    assert audit is not None
+    assert audit.entity_version == 2
+    assert version is not None
+    assert version.snapshot["name"] == "Updated category"
+
+
+def test_history_authorized_and_unauthorized_access(client, db):
+    suffix = uuid.uuid4().hex[:8]
+    org, unit, site, category, supplier, scope = create_org_fixture(db, suffix)
+    authorized = f"http-test-history-authorized-{suffix}"
+    unauthorized = f"http-test-history-unauthorized-{suffix}"
+    grant(db, authorized, org, "auditor")
+    grant(db, unauthorized, org, "read_only_user")
+
+    db.add(RecordVersion(
+        entity_type="Category",
+        entity_id=category.id,
+        version=1,
+        snapshot={"code": category.code, "name": "Original category",
+                  "is_active": True},
+        changed_by=authorized,
+        reason="Regression history fixture",
+    ))
+    db.add(AuditLog(
+        actor_id=authorized,
+        actor_role="auditor",
+        organization_id=org.id,
+        scope_type="organization",
+        scope_id=org.id,
+        action="category.updated",
+        entity_type="Category",
+        entity_id=category.id,
+        entity_version=1,
+        reason="Regression history fixture",
+        details={"test": True},
+    ))
+    db.commit()
+
+    authorized_response = client.get(
+        f"/api/v1/organizations/{org.id}/entities/Category/{category.id}/history",
+        headers={"Authorization": f"Bearer {token(authorized)}"},
+    )
+    denied_response = client.get(
+        f"/api/v1/organizations/{org.id}/entities/Category/{category.id}/history",
+        headers={"Authorization": f"Bearer {token(unauthorized)}"},
+    )
+
+    assert authorized_response.status_code == 200
+    assert [row["version"] for row in authorized_response.json()] == [1]
+    assert authorized_response.json()[0]["snapshot"]["name"] == "Original category"
+    assert denied_response.status_code == 403

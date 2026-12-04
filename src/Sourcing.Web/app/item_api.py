@@ -12,6 +12,7 @@ from .database import get_db
 from .models import (
     Category, Currency, ItemOrService, Organization, UnitOfMeasure
 )
+from .audit_helpers import record_mutation
 
 router = APIRouter(
     prefix="/api/v1/organizations/{organization_id}/items-services",
@@ -36,7 +37,7 @@ def create_item(
     user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    require_membership(db, user, organization_id, "master_data.create")
+    member = require_membership(db, user, organization_id, "master_data.create")
     # Ensure the category belongs to this organization.
     if db.get(Organization, organization_id) is None:
         raise HTTPException(404, "Organization not found")
@@ -67,6 +68,19 @@ def create_item(
         currency_code=currency.code,
     )
     db.add(item)
+    db.flush()
+    record_mutation(
+        db, user_id=user["user_id"], actor_role=member.role,
+        organization_id=organization_id, scope_type="organization",
+        scope_id=organization_id, action="item.created",
+        entity_type="ItemOrService", entity_id=item.id,
+        entity_version=1, reason="Item or service created",
+        snapshot={"category_id": str(item.category_id),
+                  "external_code": item.external_code, "name": item.name,
+                  "description": item.description, "uom_code": item.uom_code,
+                  "currency_code": item.currency_code,
+                  "is_active": item.is_active},
+    )
 
     try:
         db.commit()
