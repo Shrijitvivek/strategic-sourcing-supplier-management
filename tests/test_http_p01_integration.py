@@ -120,8 +120,11 @@ def grant(db, user_id, org, role, unit=None, site=None):
 
 
 def cleanup(db):
+    from app.models import DemandLine, ItemOrService
     db.rollback()
     org_ids = select(Organization.id).where(Organization.code.like("ORG-%"))
+    db.execute(delete(DemandLine).where(DemandLine.organization_id.in_(org_ids)))
+    db.execute(delete(ItemOrService).where(ItemOrService.organization_id.in_(org_ids)))
     supplier_ids = select(Supplier.id).where(Supplier.organization_id.in_(org_ids))
     scope_ids = select(SupplierScopeStatus.id).where(
         SupplierScopeStatus.supplier_id.in_(supplier_ids)
@@ -348,3 +351,109 @@ def test_history_authorized_and_unauthorized_access(client, db):
     assert [row["version"] for row in authorized_response.json()] == [1]
     assert authorized_response.json()[0]["snapshot"]["name"] == "Original category"
     assert denied_response.status_code == 403
+
+
+# P02 CSV demand import integration tests
+def _p02_csv_setup(db):
+    from app.models import ItemOrService, UnitOfMeasure, Currency
+
+    suffix = uuid.uuid4().hex[:8]
+    org, unit, site, category, supplier, scope = create_org_fixture(db, suffix)
+    user = f"http-test-demand-{suffix}"
+    grant(db, user, org, "procurement_officer", unit=unit, site=site)
+
+    db.merge(UnitOfMeasure(code="EA", name="Each"))
+    db.merge(Currency(code="USD", name="US Dollar"))
+    item = ItemOrService(
+        organization_id=org.id,
+        category_id=category.id,
+        external_code=f"ITEM-{suffix}",
+        name="Test item",
+        uom_code="EA",
+        currency_code="USD",
+    )
+    db.add(item)
+    db.commit()
+    return org, site, item, user
+
+
+def _p02_csv_request(client, org, user, content):
+    return client.post(
+        f"/api/v1/organizations/{org.id}/demands/import-csv",
+        headers={"Authorization": f"Bearer {token(user)}"},
+        files={"file": ("demands.csv", content.encode(), "text/csv")},
+    )
+
+
+def test_p02_csv_imports_valid_rows(client, db):
+    from app.models import DemandLine
+
+    org, site, item, user = _p02_csv_setup(db)
+    header = "sourceLineRef,sourceRevision,siteRef,itemRef,specRevision,quantity,unit,needBy\n"
+    rows = (
+        f"SRC-60,R1,{site.code},{item.external_code},SPEC-1,60,EA,2027-01-15\n"
+        f"SRC-40,R1,{site.code},{item.external_code},SPEC-1,40,EA,2027-01-15\n"
+    )
+    response = _p02_csv_request(client, org, user, header + rows)
+
+    assert response.status_code == 201, response.text
+    assert response.json()["importedCount"] == 2
+    assert response.json()["status"] == "Draft"
+    saved = db.query(DemandLine).filter(
+        DemandLine.organization_id == org.id
+    ).all()
+    assert len(saved) == 2
+    assert {str(row.quantity) for row in saved} == {"60.000000", "40.000000"}
+    assert all(row.status == "Draft" for row in saved)
+
+
+def test_p02_csv_rejects_missing_columns(client, db):
+    org, site, item, user = _p02_csv_setup(db)
+    response = _p02_csv_request(
+        client, org, user,
+        "sourceLineRef,quantity\nSRC-1,10\n",
+    )
+    assert response.status_code == 422
+    assert "requiredColumns" in response.text
+
+
+def test_p02_csv_rejects_invalid_row_without_partial_import(client, db):
+    from app.models import DemandLine
+
+    org, site, item, user = _p02_csv_setup(db)
+    header = "sourceLineRef,sourceRevision,siteRef,itemRef,specRevision,quantity,unit,needBy\n"
+    rows = (
+        f"SRC-GOOD,R1,{site.code},{item.external_code},SPEC-1,60,EA,2027-01-15\n"
+        f"SRC-BAD,R1,{site.code},{item.external_code},SPEC-1,-5,EA,2027-01-15\n"
+    )
+    response = _p02_csv_request(client, org, user, header + rows)
+
+    assert response.status_code == 422
+    assert "no rows were saved" in response.text
+    assert db.query(DemandLine).filter(
+        DemandLine.organization_id == org.id
+    ).count() == 0
+
+
+def test_p02_csv_rejects_duplicate_source_revision_in_file(client, db):
+    from app.models import DemandLine
+
+    org, site, item, user = _p02_csv_setup(db)
+    header = "sourceLineRef,sourceRevision,siteRef,itemRef,specRevision,quantity,unit,needBy\n"
+    row = f"SRC-DUP,R1,{site.code},{item.external_code},SPEC-1,10,EA,2027-01-15\n"
+    response = _p02_csv_request(client, org, user, header + row + row)
+
+    assert response.status_code == 422
+    assert "Duplicate source line revision" in response.text
+    assert db.query(DemandLine).filter(
+        DemandLine.organization_id == org.id
+    ).count() == 0
+
+
+def test_p02_csv_rejects_unauthenticated_upload(client, db):
+    org, site, item, user = _p02_csv_setup(db)
+    response = client.post(
+        f"/api/v1/organizations/{org.id}/demands/import-csv",
+        files={"file": ("demands.csv", b"sourceLineRef\nSRC-1\n", "text/csv")},
+    )
+    assert response.status_code in (401, 403)

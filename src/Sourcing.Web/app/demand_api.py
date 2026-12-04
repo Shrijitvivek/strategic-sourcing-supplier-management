@@ -1,9 +1,12 @@
+import csv
+import io
 from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Depends, HTTPException, File, UploadFile
+from fastapi.encoders import jsonable_encoder
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -174,3 +177,176 @@ def list_demands(
         "status": row.status,
         "version": row.version,
     } for row in rows]
+
+
+@router.post("/import-csv", status_code=201)
+async def import_demands_csv(
+    organization_id: UUID,
+    file: UploadFile = File(...),
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if db.get(Organization, organization_id) is None:
+        raise HTTPException(404, "Organization not found")
+
+    raw = await file.read()
+    if not raw or len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(400, "CSV must be non-empty and no larger than 5 MB")
+
+    try:
+        content = raw.decode("utf-8-sig")
+        reader = csv.DictReader(io.StringIO(content))
+    except (UnicodeDecodeError, csv.Error):
+        raise HTTPException(400, "Invalid UTF-8 CSV file")
+
+    required = {
+        "sourceLineRef", "sourceRevision", "siteRef", "itemRef",
+        "specRevision", "quantity", "unit", "needBy",
+    }
+    if not reader.fieldnames or not required.issubset(set(reader.fieldnames)):
+        raise HTTPException(422, {
+            "message": "CSV is missing required columns",
+            "requiredColumns": sorted(required),
+        })
+
+    prepared = []
+    seen = set()
+    errors = []
+
+    for row_number, row in enumerate(reader, start=2):
+        if not row or not any((v or "").strip() for v in row.values()):
+            continue
+        if row_number > 502:
+            errors.append({"row": row_number, "error": "Maximum 500 data rows allowed"})
+            break
+        try:
+            payload = ManualDemandCreate.model_validate(row)
+        except ValidationError as exc:
+            errors.append({"row": row_number, "error": exc.errors(include_url=False)})
+            continue
+
+        key = (payload.source_line_ref.strip(), payload.source_revision.strip())
+        if key in seen:
+            errors.append({"row": row_number, "error": "Duplicate source line revision in CSV"})
+            continue
+        seen.add(key)
+
+        site = db.scalar(select(Site).where(
+            Site.organization_id == organization_id,
+            Site.code == payload.site_ref.strip(),
+            Site.is_active.is_(True),
+        ))
+        if site is None:
+            errors.append({"row": row_number, "error": "Active site not found in organization"})
+            continue
+
+        try:
+            member = require_membership(
+                db, user, organization_id, "procurement.create",
+                buying_unit_id=site.buying_unit_id, site_id=site.id,
+            )
+        except HTTPException as exc:
+            errors.append({"row": row_number, "error": exc.detail})
+            continue
+
+        item = db.scalar(select(ItemOrService).where(
+            ItemOrService.organization_id == organization_id,
+            ItemOrService.external_code == payload.item_ref.strip(),
+            ItemOrService.is_active.is_(True),
+        ))
+        if item is None:
+            errors.append({"row": row_number, "error": "Active item not found in organization"})
+            continue
+
+        unit = db.get(UnitOfMeasure, payload.unit.strip().upper())
+        if unit is None or not unit.is_active or item.uom_code != unit.code:
+            errors.append({"row": row_number, "error": "Invalid or item-incompatible unit"})
+            continue
+
+        existing = db.scalar(select(DemandLine.id).where(
+            DemandLine.organization_id == organization_id,
+            DemandLine.source_line_ref == key[0],
+            DemandLine.source_revision == key[1],
+        ))
+        if existing is not None:
+            errors.append({"row": row_number, "error": "Source line revision already imported"})
+            continue
+
+        prepared.append((payload, site, item, unit, member))
+
+    if errors:
+        raise HTTPException(422, jsonable_encoder({"message": "CSV import rejected; no rows were saved", "errors": errors}))
+    if not prepared:
+        raise HTTPException(422, "CSV contains no valid demand rows")
+
+    try:
+        demands = []
+        for payload, site, item, unit, member in prepared:
+            demand = DemandLine(
+                organization_id=organization_id,
+                site_id=site.id,
+                item_id=item.id,
+                source_line_ref=payload.source_line_ref.strip(),
+                source_revision=payload.source_revision.strip(),
+                spec_revision=payload.spec_revision.strip(),
+                quantity=payload.quantity,
+                unit_code=unit.code,
+                need_by=payload.need_by,
+                requested_by=user["user_id"],
+                status="Draft",
+            )
+            db.add(demand)
+            demands.append((demand, site, item, member))
+
+        db.flush()
+
+        for demand, site, item, member in demands:
+            record_mutation(
+                db,
+                user_id=user["user_id"],
+                actor_role=member.role,
+                organization_id=organization_id,
+                scope_type="site",
+                scope_id=site.id,
+                action="demand.created",
+                entity_type="DemandLine",
+                entity_id=demand.id,
+                entity_version=1,
+                reason="CSV demand import",
+                snapshot={
+                    "id": str(demand.id),
+                    "source_line_ref": demand.source_line_ref,
+                    "source_revision": demand.source_revision,
+                    "site_ref": site.code,
+                    "item_ref": item.external_code,
+                    "spec_revision": demand.spec_revision,
+                    "quantity": str(demand.quantity),
+                    "unit": demand.unit_code,
+                    "need_by": demand.need_by.isoformat(),
+                    "status": demand.status,
+                },
+            )
+
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "CSV conflicts with an existing source line revision")
+    except Exception:
+        db.rollback()
+        raise
+
+    return {
+        "importedCount": len(demands),
+        "status": "Draft",
+        "demands": [
+            {
+                "id": str(d.id),
+                "sourceLineRef": d.source_line_ref,
+                "sourceRevision": d.source_revision,
+                "quantity": str(d.quantity),
+                "unit": d.unit_code,
+                "status": d.status,
+            }
+            for d, _, _, _ in demands
+        ],
+    }
