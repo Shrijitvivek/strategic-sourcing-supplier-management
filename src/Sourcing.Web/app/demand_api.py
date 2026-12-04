@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from .auth import get_current_user, require_membership
 from .database import get_db
 from .models import (
-    Category, DemandLine, DemandSplit, ItemOrService, Organization, Site, UnitOfMeasure
+    Category, DemandConsolidation, DemandConsolidationMember, DemandLine, DemandSplit, ItemOrService, Organization, Site, UnitOfMeasure
 )
 from .audit_helpers import record_mutation
 
@@ -638,3 +638,149 @@ def list_demand_splits(
         "quantity": str(row.quantity),
         "createdBy": row.created_by,
     } for row in rows]
+
+
+class DemandConsolidationSource(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    demand_id: UUID = Field(alias="demandId")
+    expected_version: int = Field(alias="expectedVersion", ge=1)
+
+
+class DemandConsolidationRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    sources: list[DemandConsolidationSource] = Field(min_length=2, max_length=50)
+
+
+@router.post("/consolidations", status_code=201)
+def consolidate_demands(
+    organization_id: UUID,
+    payload: DemandConsolidationRequest,
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    ids = [entry.demand_id for entry in payload.sources]
+    if len(set(ids)) != len(ids):
+        raise HTTPException(422, "Duplicate demand IDs are not allowed")
+
+    demands = list(db.scalars(select(DemandLine).where(
+        DemandLine.organization_id == organization_id,
+        DemandLine.id.in_(ids),
+    )).all())
+    if len(demands) != len(ids):
+        raise HTTPException(404, "One or more demands were not found")
+
+    by_id = {d.id: d for d in demands}
+    ordered = [by_id[entry.demand_id] for entry in payload.sources]
+    first = ordered[0]
+
+    match_fields = ("site_id", "item_id", "spec_revision", "unit_code", "need_by")
+    if any(any(getattr(d, field) != getattr(first, field) for field in match_fields) for d in ordered[1:]):
+        raise HTTPException(422, "Demands must match site, item, specification, unit and need-by date")
+
+    remaining = {}
+    for entry, demand in zip(payload.sources, ordered):
+        if demand.status != "Approved" or demand.version != entry.expected_version:
+            raise HTTPException(409, "A demand is not approved or its version is stale")
+        balance = demand.quantity - demand.allocated_quantity
+        if balance <= 0:
+            raise HTTPException(409, "A demand has no remaining quantity")
+        remaining[demand.id] = balance
+
+    site = db.get(Site, first.site_id)
+    member = require_membership(
+        db, user, organization_id, "procurement.create",
+        buying_unit_id=site.buying_unit_id, site_id=site.id,
+    )
+
+    total = sum(remaining.values(), Decimal("0"))
+    group = DemandConsolidation(
+        organization_id=organization_id,
+        site_id=first.site_id,
+        item_id=first.item_id,
+        spec_revision=first.spec_revision,
+        unit_code=first.unit_code,
+        need_by=first.need_by,
+        total_quantity=total,
+        created_by=user["user_id"],
+    )
+    db.add(group)
+    db.flush()
+
+    now = datetime.now(timezone.utc)
+    for entry, demand in zip(payload.sources, ordered):
+        result = db.execute(
+            update(DemandLine)
+            .where(
+                DemandLine.id == demand.id,
+                DemandLine.organization_id == organization_id,
+                DemandLine.status == "Approved",
+                DemandLine.version == entry.expected_version,
+            )
+            .values(
+                status="Consolidated",
+                version=DemandLine.version + 1,
+                updated_at=now,
+            )
+        )
+        if result.rowcount != 1:
+            db.rollback()
+            raise HTTPException(409, "A demand changed during consolidation; retry with current versions")
+
+        db.add(DemandConsolidationMember(
+            consolidation_id=group.id,
+            source_demand_id=demand.id,
+            included_quantity=remaining[demand.id],
+        ))
+        record_mutation(
+            db,
+            user_id=user["user_id"],
+            actor_role=member.role,
+            organization_id=organization_id,
+            scope_type="site",
+            scope_id=site.id,
+            action="demand.consolidated",
+            entity_type="DemandLine",
+            entity_id=demand.id,
+            entity_version=entry.expected_version + 1,
+            reason="Demand included in consolidation",
+            snapshot={
+                "id": str(demand.id),
+                "source_line_ref": demand.source_line_ref,
+                "source_revision": demand.source_revision,
+                "included_quantity": str(remaining[demand.id]),
+                "status": "Consolidated",
+                "version": entry.expected_version + 1,
+                "consolidation_id": str(group.id),
+            },
+        )
+
+    record_mutation(
+        db,
+        user_id=user["user_id"],
+        actor_role=member.role,
+        organization_id=organization_id,
+        scope_type="site",
+        scope_id=site.id,
+        action="demand.consolidation.created",
+        entity_type="DemandConsolidation",
+        entity_id=group.id,
+        entity_version=1,
+        reason="Compatible approved demands consolidated",
+        snapshot={
+            "id": str(group.id),
+            "source_demand_ids": [str(d.id) for d in ordered],
+            "total_quantity": str(total),
+            "unit": first.unit_code,
+            "site_id": str(first.site_id),
+            "need_by": first.need_by.isoformat(),
+        },
+    )
+    db.commit()
+
+    return {
+        "id": str(group.id),
+        "sourceDemandIds": [str(d.id) for d in ordered],
+        "totalQuantity": str(total),
+        "unit": first.unit_code,
+        "status": "Consolidated",
+    }

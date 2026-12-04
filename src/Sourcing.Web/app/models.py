@@ -328,3 +328,30 @@ class DemandSplit(TimestampMixin, Base):
     target_site_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sites.id"), nullable=False, index=True)
     quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
     created_by: Mapped[str] = mapped_column(String(200), nullable=False)
+
+
+class DemandConsolidation(TimestampMixin, Base):
+    __tablename__ = "demand_consolidations"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
+    site_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sites.id"), nullable=False)
+    item_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("items_services.id"), nullable=False)
+    spec_revision: Mapped[str] = mapped_column(String(80), nullable=False)
+    unit_code: Mapped[str] = mapped_column(ForeignKey("units_of_measure.code"), nullable=False)
+    need_by: Mapped[date] = mapped_column(Date, nullable=False)
+    total_quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(200), nullable=False)
+
+
+class DemandConsolidationMember(TimestampMixin, Base):
+    __tablename__ = "demand_consolidation_members"
+    __table_args__ = (
+        UniqueConstraint("source_demand_id", name="uq_consolidation_source_demand"),
+        CheckConstraint("included_quantity > 0", name="ck_consolidation_member_quantity_positive"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    consolidation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("demand_consolidations.id"), nullable=False, index=True)
+    source_demand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("demand_lines.id"), nullable=False, index=True)
+    included_quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)

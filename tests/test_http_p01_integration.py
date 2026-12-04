@@ -120,10 +120,12 @@ def grant(db, user_id, org, role, unit=None, site=None):
 
 
 def cleanup(db):
-    from app.models import DemandLine, DemandSplit, ItemOrService
+    from app.models import DemandConsolidation, DemandConsolidationMember, DemandLine, DemandSplit, ItemOrService
     db.rollback()
     org_ids = select(Organization.id).where(Organization.code.like("ORG-%"))
     db.execute(delete(DemandSplit).where(DemandSplit.organization_id.in_(org_ids)))
+    db.execute(delete(DemandConsolidationMember).where(DemandConsolidationMember.consolidation_id.in_(select(DemandConsolidation.id).where(DemandConsolidation.organization_id.in_(org_ids)))))
+    db.execute(delete(DemandConsolidation).where(DemandConsolidation.organization_id.in_(org_ids)))
     db.execute(delete(DemandLine).where(DemandLine.organization_id.in_(org_ids)))
     db.execute(delete(ItemOrService).where(ItemOrService.organization_id.in_(org_ids)))
     supplier_ids = select(Supplier.id).where(Supplier.organization_id.in_(org_ids))
@@ -604,3 +606,60 @@ def test_p02_demand_split_prevents_overallocation_and_stale_updates(client, db):
     db.refresh(saved)
     assert saved.allocated_quantity == 6
     assert saved.version == 3
+
+
+def test_p02_demand_consolidation_preserves_sources_and_prevents_reuse(client, db):
+    from app.models import DemandConsolidation, DemandConsolidationMember, DemandLine
+
+    org, site, item, officer = _p02_csv_setup(db)
+    manager = f"manager-{uuid.uuid4().hex}"
+    grant(db, manager, org, "procurement_manager")
+    manager_headers = {"Authorization": f"Bearer {token(manager)}"}
+    officer_headers = {"Authorization": f"Bearer {token(officer)}"}
+
+    ids = []
+    for source in ("CONSOLIDATE-1", "CONSOLIDATE-2"):
+        demand_id = _p02_create_draft_demand(
+            client, org, site, item, officer, source=source
+        )
+        approved = client.post(
+            f"/api/v1/organizations/{org.id}/demands/{demand_id}/decision",
+            headers=manager_headers,
+            json={"decision": "Approved", "expectedVersion": 1},
+        )
+        assert approved.status_code == 200, approved.text
+        ids.append(demand_id)
+
+    response = client.post(
+        f"/api/v1/organizations/{org.id}/demands/consolidations",
+        headers=officer_headers,
+        json={"sources": [
+            {"demandId": ids[0], "expectedVersion": 2},
+            {"demandId": ids[1], "expectedVersion": 2},
+        ]},
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["totalQuantity"] == "20.000000"
+    assert len(body["sourceDemandIds"]) == 2
+
+    group = db.get(DemandConsolidation, uuid.UUID(body["id"]))
+    assert group.total_quantity == 20
+    assert db.query(DemandConsolidationMember).filter(
+        DemandConsolidationMember.consolidation_id == group.id
+    ).count() == 2
+
+    for demand_id in ids:
+        saved = db.get(DemandLine, uuid.UUID(demand_id))
+        assert saved.status == "Consolidated"
+        assert saved.version == 3
+
+    reused = client.post(
+        f"/api/v1/organizations/{org.id}/demands/consolidations",
+        headers=officer_headers,
+        json={"sources": [
+            {"demandId": ids[0], "expectedVersion": 3},
+            {"demandId": ids[1], "expectedVersion": 3},
+        ]},
+    )
+    assert reused.status_code == 409, reused.text
