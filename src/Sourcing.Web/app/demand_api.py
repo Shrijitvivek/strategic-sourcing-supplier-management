@@ -172,6 +172,8 @@ def list_demands(
         "itemId": str(row.item_id),
         "specRevision": row.spec_revision,
         "quantity": str(row.quantity),
+        "allocatedQuantity": str(row.allocated_quantity or Decimal("0")),
+        "remainingQuantity": str(row.quantity - (row.allocated_quantity or Decimal("0"))),
         "unit": row.unit_code,
         "needBy": row.need_by.isoformat(),
         "status": row.status,
