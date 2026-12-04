@@ -160,6 +160,7 @@ class DemandLine(TimestampMixin, Base):
     source_revision: Mapped[str] = mapped_column(String(80), nullable=False)
     spec_revision: Mapped[str] = mapped_column(String(80), nullable=False)
     quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
+    allocated_quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False, default=Decimal("0"), server_default="0")
     unit_code: Mapped[str] = mapped_column(
         ForeignKey("units_of_measure.code"), nullable=False
     )
@@ -313,3 +314,17 @@ class Currency(Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class DemandSplit(TimestampMixin, Base):
+    __tablename__ = "demand_splits"
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_demand_split_quantity_positive"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), nullable=False, index=True)
+    source_demand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("demand_lines.id"), nullable=False, index=True)
+    target_site_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sites.id"), nullable=False, index=True)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(200), nullable=False)

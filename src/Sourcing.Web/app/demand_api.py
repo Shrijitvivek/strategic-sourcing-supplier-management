@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from .auth import get_current_user, require_membership
 from .database import get_db
 from .models import (
-    Category, DemandLine, ItemOrService, Organization, Site, UnitOfMeasure
+    Category, DemandLine, DemandSplit, ItemOrService, Organization, Site, UnitOfMeasure
 )
 from .audit_helpers import record_mutation
 
@@ -454,3 +454,187 @@ def decide_demand(
         "reason": demand.decision_reason,
         "version": demand.version,
     }
+
+
+class DemandSplitItem(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    site_ref: str = Field(alias="siteRef", min_length=1, max_length=80)
+    quantity: Decimal = Field(gt=0, max_digits=18, decimal_places=6)
+
+
+class DemandSplitRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    expected_version: int = Field(alias="expectedVersion", ge=1)
+    splits: list[DemandSplitItem] = Field(min_length=1, max_length=50)
+
+
+@router.post("/{demand_id}/splits", status_code=201)
+def split_demand(
+    organization_id: UUID,
+    demand_id: UUID,
+    payload: DemandSplitRequest,
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    source = db.scalar(select(DemandLine).where(
+        DemandLine.id == demand_id,
+        DemandLine.organization_id == organization_id,
+    ))
+    if source is None:
+        raise HTTPException(404, "Demand not found")
+    if source.status != "Approved":
+        raise HTTPException(409, "Only approved demand can be split")
+
+    source_site = db.get(Site, source.site_id)
+    member = require_membership(
+        db, user, organization_id, "procurement.create",
+        buying_unit_id=source_site.buying_unit_id, site_id=source_site.id,
+    )
+
+    total = sum((entry.quantity for entry in payload.splits), Decimal("0"))
+    if total <= 0:
+        raise HTTPException(422, "Split quantity must be positive")
+
+    targets = []
+    for entry in payload.splits:
+        site = db.scalar(select(Site).where(
+            Site.organization_id == organization_id,
+            Site.code == entry.site_ref.strip(),
+            Site.is_active.is_(True),
+        ))
+        if site is None:
+            raise HTTPException(422, f"Active target site not found: {entry.site_ref}")
+        require_membership(
+            db, user, organization_id, "procurement.create",
+            buying_unit_id=site.buying_unit_id, site_id=site.id,
+        )
+        targets.append((site, entry.quantity))
+
+    now = datetime.now(timezone.utc)
+    result = db.execute(
+        update(DemandLine)
+        .where(
+            DemandLine.id == demand_id,
+            DemandLine.organization_id == organization_id,
+            DemandLine.status == "Approved",
+            DemandLine.version == payload.expected_version,
+            DemandLine.allocated_quantity + total <= DemandLine.quantity,
+        )
+        .values(
+            allocated_quantity=DemandLine.allocated_quantity + total,
+            version=DemandLine.version + 1,
+            updated_at=now,
+        )
+    )
+    if result.rowcount != 1:
+        db.rollback()
+        raise HTTPException(
+            409, "Demand version is stale or split quantity exceeds the remaining balance"
+        )
+
+    db.refresh(source)
+    record_mutation(
+        db,
+        user_id=user["user_id"],
+        actor_role=member.role,
+        organization_id=organization_id,
+        scope_type="site",
+        scope_id=source_site.id,
+        action="demand.split",
+        entity_type="DemandLine",
+        entity_id=source.id,
+        entity_version=source.version,
+        reason="Demand split allocation",
+        snapshot={
+            "id": str(source.id),
+            "quantity": str(source.quantity),
+            "allocated_quantity": str(source.allocated_quantity),
+            "remaining_quantity": str(source.quantity - source.allocated_quantity),
+            "version": source.version,
+        },
+    )
+
+    created = []
+    try:
+        for site, quantity in targets:
+            split = DemandSplit(
+                organization_id=organization_id,
+                source_demand_id=source.id,
+                target_site_id=site.id,
+                quantity=quantity,
+                created_by=user["user_id"],
+            )
+            db.add(split)
+            db.flush()
+            record_mutation(
+                db,
+                user_id=user["user_id"],
+                actor_role=member.role,
+                organization_id=organization_id,
+                scope_type="site",
+                scope_id=site.id,
+                action="demand.split.created",
+                entity_type="DemandSplit",
+                entity_id=split.id,
+                entity_version=1,
+                reason="Demand split allocation",
+                snapshot={
+                    "id": str(split.id),
+                    "source_demand_id": str(source.id),
+                    "target_site_id": str(site.id),
+                    "target_site_ref": site.code,
+                    "quantity": str(quantity),
+                    "unit": source.unit_code,
+                    "item_id": str(source.item_id),
+                    "spec_revision": source.spec_revision,
+                },
+            )
+            created.append({
+                "id": str(split.id),
+                "siteRef": site.code,
+                "quantity": str(quantity),
+                "unit": source.unit_code,
+            })
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    return {
+        "sourceDemandId": str(source.id),
+        "sourceQuantity": str(source.quantity),
+        "allocatedQuantity": str(source.allocated_quantity),
+        "remainingQuantity": str(source.quantity - source.allocated_quantity),
+        "sourceVersion": source.version,
+        "splits": created,
+    }
+
+
+@router.get("/{demand_id}/splits")
+def list_demand_splits(
+    organization_id: UUID,
+    demand_id: UUID,
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    source = db.scalar(select(DemandLine).where(
+        DemandLine.id == demand_id,
+        DemandLine.organization_id == organization_id,
+    ))
+    if source is None:
+        raise HTTPException(404, "Demand not found")
+    site = db.get(Site, source.site_id)
+    require_membership(
+        db, user, organization_id, "procurement.read",
+        buying_unit_id=site.buying_unit_id, site_id=site.id,
+    )
+    rows = db.scalars(select(DemandSplit).where(
+        DemandSplit.organization_id == organization_id,
+        DemandSplit.source_demand_id == demand_id,
+    ).order_by(DemandSplit.created_at)).all()
+    return [{
+        "id": str(row.id),
+        "targetSiteId": str(row.target_site_id),
+        "quantity": str(row.quantity),
+        "createdBy": row.created_by,
+    } for row in rows]

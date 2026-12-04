@@ -120,9 +120,10 @@ def grant(db, user_id, org, role, unit=None, site=None):
 
 
 def cleanup(db):
-    from app.models import DemandLine, ItemOrService
+    from app.models import DemandLine, DemandSplit, ItemOrService
     db.rollback()
     org_ids = select(Organization.id).where(Organization.code.like("ORG-%"))
+    db.execute(delete(DemandSplit).where(DemandSplit.organization_id.in_(org_ids)))
     db.execute(delete(DemandLine).where(DemandLine.organization_id.in_(org_ids)))
     db.execute(delete(ItemOrService).where(ItemOrService.organization_id.in_(org_ids)))
     supplier_ids = select(Supplier.id).where(Supplier.organization_id.in_(org_ids))
@@ -545,3 +546,61 @@ def test_p02_demand_rejection_requires_reason_and_stale_decision_conflicts(clien
     assert stale.status_code == 409
     saved = db.get(DemandLine, uuid.UUID(demand_id))
     assert saved.status == "Rejected"
+
+
+def test_p02_demand_split_prevents_overallocation_and_stale_updates(client, db):
+    from app.models import DemandLine, DemandSplit
+
+    org, site, item, officer = _p02_csv_setup(db)
+    demand_id = _p02_create_draft_demand(
+        client, org, site, item, officer, source="SPLIT-1"
+    )
+
+    manager = f"manager-{uuid.uuid4().hex}"
+    grant(db, manager, org, "procurement_manager")
+    approved = client.post(
+        f"/api/v1/organizations/{org.id}/demands/{demand_id}/decision",
+        headers={"Authorization": f"Bearer {token(manager)}"},
+        json={"decision": "Approved", "expectedVersion": 1},
+    )
+    assert approved.status_code == 200, approved.text
+
+    url = f"/api/v1/organizations/{org.id}/demands/{demand_id}/splits"
+    headers = {"Authorization": f"Bearer {token(officer)}"}
+
+    split = client.post(
+        url, headers=headers,
+        json={
+            "expectedVersion": 2,
+            "splits": [{"siteRef": site.code, "quantity": 6}],
+        },
+    )
+    assert split.status_code in (200, 201), split.text
+
+    saved = db.get(DemandLine, uuid.UUID(demand_id))
+    assert saved.allocated_quantity == 6
+    assert db.query(DemandSplit).filter(
+        DemandSplit.source_demand_id == saved.id
+    ).count() == 1
+
+    over_allocation = client.post(
+        url, headers=headers,
+        json={
+            "expectedVersion": 3,
+            "splits": [{"siteRef": site.code, "quantity": 5}],
+        },
+    )
+    assert over_allocation.status_code == 409, over_allocation.text
+
+    stale = client.post(
+        url, headers=headers,
+        json={
+            "expectedVersion": 2,
+            "splits": [{"siteRef": site.code, "quantity": 1}],
+        },
+    )
+    assert stale.status_code == 409, stale.text
+
+    db.refresh(saved)
+    assert saved.allocated_quantity == 6
+    assert saved.version == 3
