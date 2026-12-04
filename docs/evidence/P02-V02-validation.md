@@ -9,7 +9,7 @@
 
 ## Tested source and environment
 
-- Exact tested source commit: `d6c21fce88bc06e5571a7de3d4a59ac1e6bce8a2`
+- Exact tested source commit: `84cb3e8095b42c1490a95133f0c9c95671e531d3`
 - Branch: `main`
 - Repository: `Shrijitvivek/strategic-sourcing-supplier-management`
 - Python environment: project virtual environment
@@ -35,6 +35,7 @@
 - Approval authorization, rejection reason, and stale decision conflict.
 - Split allocation, over-allocation rejection, and stale update conflict.
 - Consolidation compatibility checks, source preservation, and replay/reuse rejection.
+- Integrated 60 + 40 = 100 consolidation validation, including API total, persisted total, both source quantities, and persisted source membership.
 - Amendment revision and predecessor handling.
 - Concurrent allocation database test: two independent sessions attempted competing conditional updates; exactly one succeeded, leaving allocated quantity 6 and version 3.
 - Full suite: **42 passed**.
@@ -60,16 +61,24 @@
 - Formal reviewer and acceptance decision: pending.
 - SS-OQ-02: open; compatibility policy requires confirmation.
 
-## Fresh review package
+## Predecessor P01 reconciliation
+
+- Predecessor correction commit: `960ffd58c0ba5227b8932ef0f208821c8132adaf`.
+- Earlier P01 correction commit: `66ec57b`.
+- P01 validation evidence reports implementation and tests passing, but explicitly says formal acceptance remains pending.
+- P01 formal approval is therefore not claimed as established.
+- P02 non-blocking evidence limitations and dispositions are recorded in `docs/phase-gap-analysis/P02-gaps.md`.
+
+## Review package snapshot
 
 - Repomix version: 1.19.0
 - Output: `/tmp/P02-repomix-output.md`
-- Files packed: 63
-- Tokens: 57,437
+- Files packed: 65
+- Tokens: 58,982
 - Security scan: no suspicious files detected.
-- SHA-256 of generated package: `243eabba151a1355b0cdfae66b172d46972affca8ef58f1cb495e06e99ccaeb8`
-- Package generated from source commit: `d6c21fce88bc06e5571a7de3d4a59ac1e6bce8a2`
+- SHA-256 of generated package: `ba915a4b4dd69224c0947f60c229d17fc72f0a8d95719de015a4f157e2f511ce`
+- Package regenerated after the 60 + 40 integration test and P02 gap-register updates. It includes the current working tree; the package is a review snapshot, not a Git commit.
 
 ## Overall status
 
-P02 implementation and automated regression validation are complete in the tested source commit. Formal phase acceptance remains pending predecessor/feeder provenance, outstanding policy clarification, and reviewer decision.
+P02 implementation and automated regression validation are complete. The 60 + 40 = 100 integration test and full 42-test suite passed against source commit `84cb3e8095b42c1490a95133f0c9c95671e531d3`. Current documentation review HEAD: `50b431f6f358a36f7731b9b3f3a17b1ddb508a9d`. SS-OQ-02 remains an open business-owner decision; exact-match compatibility remains the conservative implementation. P01 formal acceptance is not established by the available evidence. P02 formal acceptance and P03 authorization remain subject to the reviewer's final decision.
