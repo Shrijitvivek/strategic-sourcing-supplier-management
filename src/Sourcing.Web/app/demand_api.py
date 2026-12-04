@@ -1,13 +1,13 @@
 import csv
 import io
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, File, UploadFile
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -349,4 +349,108 @@ async def import_demands_csv(
             }
             for d, _, _, _ in demands
         ],
+    }
+
+
+class DemandDecisionRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    decision: str = Field(pattern="^(Approved|Rejected)$")
+    expected_version: int = Field(alias="expectedVersion", ge=1)
+    reason: str | None = Field(default=None, max_length=1000)
+
+
+@router.post("/{demand_id}/decision")
+def decide_demand(
+    organization_id: UUID,
+    demand_id: UUID,
+    payload: DemandDecisionRequest,
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if db.get(Organization, organization_id) is None:
+        raise HTTPException(404, "Organization not found")
+
+    demand = db.scalar(select(DemandLine).where(
+        DemandLine.id == demand_id,
+        DemandLine.organization_id == organization_id,
+    ))
+    if demand is None:
+        raise HTTPException(404, "Demand not found")
+
+    site = db.get(Site, demand.site_id)
+    member = require_membership(
+        db, user, organization_id, "procurement.approve",
+        buying_unit_id=site.buying_unit_id, site_id=site.id,
+    )
+
+    reason = payload.reason.strip() if payload.reason else None
+    if payload.decision == "Rejected" and not reason:
+        raise HTTPException(422, "A reason is required when rejecting demand")
+
+    now = datetime.now(timezone.utc)
+    result = db.execute(
+        update(DemandLine)
+        .where(
+            DemandLine.id == demand_id,
+            DemandLine.organization_id == organization_id,
+            DemandLine.status == "Draft",
+            DemandLine.version == payload.expected_version,
+        )
+        .values(
+            status=payload.decision,
+            decision_by=user["user_id"],
+            decision_at=now,
+            decision_reason=reason,
+            version=DemandLine.version + 1,
+            updated_at=now,
+        )
+    )
+
+    if result.rowcount != 1:
+        db.rollback()
+        raise HTTPException(
+            409, "Demand was already decided or its version is stale"
+        )
+
+    db.refresh(demand)
+    snapshot = {
+        "id": str(demand.id),
+        "source_line_ref": demand.source_line_ref,
+        "source_revision": demand.source_revision,
+        "site_id": str(demand.site_id),
+        "item_id": str(demand.item_id),
+        "spec_revision": demand.spec_revision,
+        "quantity": str(demand.quantity),
+        "unit": demand.unit_code,
+        "need_by": demand.need_by.isoformat(),
+        "status": demand.status,
+        "decision_by": demand.decision_by,
+        "decision_at": demand.decision_at.isoformat(),
+        "decision_reason": demand.decision_reason,
+        "version": demand.version,
+    }
+    record_mutation(
+        db,
+        user_id=user["user_id"],
+        actor_role=member.role,
+        organization_id=organization_id,
+        scope_type="site",
+        scope_id=site.id,
+        action=f"demand.{payload.decision.lower()}",
+        entity_type="DemandLine",
+        entity_id=demand.id,
+        entity_version=demand.version,
+        reason=reason or f"Demand {payload.decision.lower()}",
+        snapshot=snapshot,
+    )
+    db.commit()
+
+    return {
+        "id": str(demand.id),
+        "status": demand.status,
+        "decisionBy": demand.decision_by,
+        "decisionAt": demand.decision_at.isoformat(),
+        "reason": demand.decision_reason,
+        "version": demand.version,
     }

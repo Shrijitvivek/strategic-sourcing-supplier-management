@@ -457,3 +457,91 @@ def test_p02_csv_rejects_unauthenticated_upload(client, db):
         files={"file": ("demands.csv", b"sourceLineRef\nSRC-1\n", "text/csv")},
     )
     assert response.status_code in (401, 403)
+
+
+def _p02_create_draft_demand(client, org, site, item, user, source="APPROVAL-1"):
+    header = "sourceLineRef,sourceRevision,siteRef,itemRef,specRevision,quantity,unit,needBy\n"
+    row = f"{source},R1,{site.code},{item.external_code},SPEC-1,10,EA,2027-01-15\n"
+    response = _p02_csv_request(client, org, user, header + row)
+    assert response.status_code == 201, response.text
+    return response.json()["demands"][0]["id"]
+
+
+def test_p02_demand_manager_can_approve_and_audit(client, db):
+    from app.models import AuditLog, DemandLine
+
+    org, site, item, officer = _p02_csv_setup(db)
+    demand_id = _p02_create_draft_demand(client, org, site, item, officer)
+    manager = f"manager-{uuid.uuid4().hex}"
+    grant(db, manager, org, "procurement_manager")
+
+    response = client.post(
+        f"/api/v1/organizations/{org.id}/demands/{demand_id}/decision",
+        headers={"Authorization": f"Bearer {token(manager)}"},
+        json={"decision": "Approved", "expectedVersion": 1},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "Approved"
+    assert response.json()["version"] == 2
+    saved = db.get(DemandLine, uuid.UUID(demand_id))
+    assert saved.quantity == 10
+    assert saved.decision_by == manager
+    assert db.query(AuditLog).filter(
+        AuditLog.entity_id == saved.id,
+        AuditLog.action == "demand.approved",
+    ).count() == 1
+
+
+def test_p02_demand_officer_cannot_approve(client, db):
+    org, site, item, officer = _p02_csv_setup(db)
+    demand_id = _p02_create_draft_demand(
+        client, org, site, item, officer, source="APPROVAL-2"
+    )
+
+    response = client.post(
+        f"/api/v1/organizations/{org.id}/demands/{demand_id}/decision",
+        headers={"Authorization": f"Bearer {token(officer)}"},
+        json={"decision": "Approved", "expectedVersion": 1},
+    )
+
+    assert response.status_code == 403, response.text
+
+
+def test_p02_demand_rejection_requires_reason_and_stale_decision_conflicts(client, db):
+    from app.models import DemandLine
+
+    org, site, item, officer = _p02_csv_setup(db)
+    demand_id = _p02_create_draft_demand(
+        client, org, site, item, officer, source="APPROVAL-3"
+    )
+    manager = f"manager-{uuid.uuid4().hex}"
+    grant(db, manager, org, "procurement_manager")
+    headers = {"Authorization": f"Bearer {token(manager)}"}
+    url = f"/api/v1/organizations/{org.id}/demands/{demand_id}/decision"
+
+    missing_reason = client.post(
+        url, headers=headers,
+        json={"decision": "Rejected", "expectedVersion": 1},
+    )
+    assert missing_reason.status_code == 422
+
+    rejected = client.post(
+        url, headers=headers,
+        json={
+            "decision": "Rejected",
+            "expectedVersion": 1,
+            "reason": "Specification requires clarification",
+        },
+    )
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["status"] == "Rejected"
+    assert rejected.json()["version"] == 2
+
+    stale = client.post(
+        url, headers=headers,
+        json={"decision": "Approved", "expectedVersion": 1},
+    )
+    assert stale.status_code == 409
+    saved = db.get(DemandLine, uuid.UUID(demand_id))
+    assert saved.status == "Rejected"

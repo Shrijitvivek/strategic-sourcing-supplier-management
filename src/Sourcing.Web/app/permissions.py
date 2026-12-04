@@ -14,11 +14,13 @@ ROLE_PERMISSIONS = {
         "master_data.deactivate",
         "procurement.read", "procurement.create", "procurement.update",
         "procurement.deactivate",
+        "procurement.approve",
         "audit.read", "export.read",
     },
     "procurement_manager": {
         "procurement.read", "procurement.create", "procurement.update",
         "procurement.deactivate",
+        "procurement.approve",
         "master_data.read", "master_data.create", "master_data.update",
         "audit.read",
     },

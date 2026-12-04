@@ -166,6 +166,9 @@ class DemandLine(TimestampMixin, Base):
     need_by: Mapped[date] = mapped_column(Date, nullable=False)
     requested_by: Mapped[str] = mapped_column(String(200), nullable=False)
     status: Mapped[str] = mapped_column(String(30), default="Draft", nullable=False)
+    decision_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    decision_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 # Connects users to organizations and defines their roles and access scope
